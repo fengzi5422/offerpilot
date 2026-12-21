@@ -14,8 +14,9 @@ from app.data_tools import MAX_BACKUP_BYTES
 from app.domain import AppError, millis
 from app.icalendar import export_calendar
 from app.mail import MAX_EML_BYTES
-from app.persistence import Command, Reminder, get_record
+from app.persistence import Application, Command, Reminder, check_version, get_record
 from app.version import VERSION
+from app.workspace import snapshot
 
 
 def install_routes(app):
@@ -99,6 +100,10 @@ def install_routes(app):
                 background_tasks.add_task(callback)
         return respond(request, {'status': 'stopping'}, 202)
 
+    @app.get("/api/v1/workspace")
+    def workspace(request: Request):
+        return respond(request, snapshot(s, clock()))
+
     @app.get("/api/v1/tasks")
     def list_tasks(request: Request, view: str | None = None, status: str | None = None):
         return page(request, s.tasks.list(view, status))
@@ -127,7 +132,20 @@ def install_routes(app):
 
     @app.post("/api/v1/tasks")
     def create_task(request: Request, body: dict):
-        return command(request, body, lambda: s.tasks.create(body), 201)
+        def create():
+            if 'expected_application_version' not in body:
+                return s.tasks.create(body)
+            values = dict(body)
+            version = values.pop('expected_application_version')
+            if not isinstance(values.get('application_id'), str):
+                raise AppError("VALIDATION_ERROR", "请选择关联申请", 422)
+            with db.tx() as session:
+                record = get_record(session, Application, values['application_id'])
+                check_version(record, version)
+                if record.stage == 'closed':
+                    raise AppError("STATE_CONFLICT", "该申请已关闭，请重新选择申请", 409)
+                return s.tasks.create(values, session=session)
+        return command(request, body, create, 201)
 
     @app.get('/api/v1/calendar')
     def calendar(request: Request, start: str, end: str, timezone: str | None = None):
