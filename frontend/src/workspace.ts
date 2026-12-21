@@ -73,3 +73,16 @@ export function followDraft(app:Opportunity,today:string){
   return {title:[action[app.stage]||'跟进申请',app.company,app.position].filter(Boolean).join(' · ').slice(0,200),
     kind:app.stage==='offer'?'offer':'custom',date:shiftDate(today,1),time:'10:00',application_id:app.id}
 }
+
+export const purposes={progress:'询问进度',arrange:'确认安排',thanks:'面试致谢',offer:'核对录用细节'}
+export function letter(app:Pick<Opportunity,'company'|'position'>,purpose:keyof typeof purposes){
+ const position=app.position?.trim()
+ const role=position?'「'+position+'」岗位':'所申请的岗位'
+ const body={
+   progress:'想请教目前的招聘进度，以及预计何时有下一步消息。如果还需要我补充材料，请随时告诉我。',
+   arrange:'想核对下一轮的日期、时间、参加方式和需要准备的材料，方便我提前安排。',
+   thanks:'感谢您和团队抽时间与我交流。我对这个机会依然很感兴趣。如需进一步说明项目经历，我很乐意补充。',
+   offer:'想进一步确认预计入职日期、回复期限和签约所需材料，方便我妥善安排后续事项。'
+ }
+ return app.company.trim()+'招聘团队，您好！\n\n关于'+role+'，'+body[purpose]+'\n\n感谢您的时间，祝工作顺利！'
+}

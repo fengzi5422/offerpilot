@@ -68,16 +68,20 @@ def main():
     with TemporaryDirectory(prefix='offerpilot-trial-') as directory, socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         origin = f'http://127.0.0.1:{sock.getsockname()[1]}'
-        app = create_app(directory, origin=origin, start_workers=False)
+        app = create_app(directory, origin=origin, start_workers=True,
+                         notifier=lambda payload: {"status": "sent"})
         seed(app.state.services)
 
         @app.middleware('http')
         async def local_only(request, call_next):
             path = request.url.path.removeprefix('/api/v1/')
             if request.method not in ('GET', 'HEAD') and not (
-                    path == 'session/bootstrap' or path.split('/')[0] in ('tasks', 'applications')):
+                    path in ('session/bootstrap', 'emails/search') or
+                    path == 'emails/import' or
+                    (path.startswith('emails/') and path.endswith(('/review', '/resolve-change'))) or
+                    path.split('/')[0] in ('tasks', 'applications')):
                 return JSONResponse({'error': {'code': 'TRIAL_ONLY',
-                                               'message': '临时体验仅开放任务和申请编辑。请勿输入私人数据。'}}, 403)
+                                               'message': '临时体验未开放此功能。请勿输入私人数据。'}}, 403)
             return await call_next(request)
 
         server = uvicorn.Server(uvicorn.Config(app, log_level='error', access_log=False))

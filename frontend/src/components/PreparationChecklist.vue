@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue';
 import {ApiError,errorText,request} from '../api';
-import {displayTime} from '../domain';
+import {displayTime,formFromTemporal,reminderInput as localInput,reminderInstant as explicitTime} from '../domain';
 interface Preparation {id:string;task_id:string;text:string;completed:boolean;version:number;remind_at:string|null;reminder_task_id:string|null;parent_changed:boolean}
 interface Checklist {items:Preparation[];parent_version:number;parent_notice:string|null}
 const props=defineProps<{taskId:string;parentVersion:number;disabled?:boolean}>();
@@ -11,8 +11,7 @@ const text=ref(''),remindAt=ref(''),editId=ref<string|null>(null),editText=ref('
 const blocked=computed(()=>loading.value||busy.value||props.disabled||stale.value);
 const completed=computed(()=>items.value.filter(item=>item.completed).length);
 const base=computed(()=>`/tasks/${props.taskId}/preparations`);
-function localInput(value:string|null){if(!value)return '';const date=new Date(value);return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}T${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;}
-function explicitTime(value:string){if(!value)return null;const date=new Date(value);if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw new Error('请选择未来的准备提醒时刻');return date.toISOString();}
+const timezone=formFromTemporal().timezone
 function accept(result:Checklist){items.value=result.items;notice.value=result.parent_notice;emit('version',result.parent_version);}
 async function load(){try{const result=await request<Checklist>(base.value);items.value=result.items;notice.value=result.parent_notice;if(result.parent_version!==props.parentVersion){stale.value=true;emit('stale');throw new Error('事件已更新，请关闭并重新打开后核对最新内容。');}}catch(e){error.value=errorText(e);}finally{loading.value=false;}}
 async function mutate(path:string,method:string,body:Record<string,unknown>){busy.value=true;emit('busy',true);error.value='';try{const result=await request<Checklist>(path,method,{expected_parent_version:props.parentVersion,...body});accept(result);return true;}catch(e){error.value=errorText(e);if(e instanceof ApiError&&e.status===409){stale.value=true;emit('stale');}return false;}finally{busy.value=false;emit('busy',false);}}
@@ -33,11 +32,11 @@ onMounted(load);
  <ul v-else class="preparation-items">
   <li v-for="item in items" :key="item.id" :class="{completed:item.completed}">
    <template v-if="editId!==item.id"><label class="check-item"><input type="checkbox" :checked="item.completed" :disabled="blocked" @change="toggle(item)"/><span>{{item.text}}</span></label><p v-if="item.remind_at" class="preparation-reminder">准备提醒：{{displayTime(item.remind_at)}}</p><div class="item-actions"><button type="button" class="text-button" :disabled="blocked" @click="edit(item)">编辑</button><button type="button" class="text-button" :disabled="blocked" @click="remove(item)">删除</button></div></template>
-   <div v-else class="preparation-editor"><label>准备内容<input v-model="editText" maxlength="200" :disabled="blocked" @keydown.enter.prevent="saveEdit(item)"/></label><label>准备提醒时刻（可选，当前设备时区）<input v-model="editAt" type="datetime-local" :disabled="blocked"/></label><div class="item-actions"><button type="button" class="button" :disabled="blocked" @click="editId=null">取消编辑</button><button type="button" class="button primary" :disabled="blocked" @click="saveEdit(item)">保存准备事项</button></div></div>
+   <div v-else class="preparation-editor"><label>准备内容<input v-model="editText" maxlength="200" :disabled="blocked" @keydown.enter.prevent="saveEdit(item)"/></label><label>准备提醒时刻（可选，{{timezone}}）<input v-model="editAt" type="datetime-local" :disabled="blocked"/></label><div class="item-actions"><button type="button" class="button" :disabled="blocked" @click="editId=null">取消编辑</button><button type="button" class="button primary" :disabled="blocked" @click="saveEdit(item)">保存准备事项</button></div></div>
   </li>
  </ul>
  <p v-if="!loading&&!items.length" class="preparation-empty">还没有准备事项。可以添加模板，也可以写下自己的计划。</p>
- <div class="preparation-editor"><label>添加准备事项<input v-model="text" maxlength="200" placeholder="例如：准备项目介绍、测试摄像头" :disabled="blocked" @keydown.enter.prevent="add"/></label><label>准备提醒时刻（可选，当前设备时区）<input v-model="remindAt" type="datetime-local" :disabled="blocked"/></label><button type="button" class="button" :disabled="blocked||!text.trim()" @click="add">添加准备事项</button></div>
+ <div class="preparation-editor"><label>添加准备事项<input v-model="text" maxlength="200" placeholder="例如：准备项目介绍、测试摄像头" :disabled="blocked" @keydown.enter.prevent="add"/></label><label>准备提醒时刻（可选，{{timezone}}）<input v-model="remindAt" type="datetime-local" :disabled="blocked"/></label><button type="button" class="button" :disabled="blocked||!text.trim()" @click="add">添加准备事项</button></div>
  <p v-if="error" class="error-box" role="alert">{{error}}</p>
 </section>
 </template>

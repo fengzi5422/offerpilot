@@ -206,6 +206,15 @@ def install_routes(app):
     def list_emails(request: Request, state: str | None = None, account_id: str | None = None):
         return page(request, s.mail.list(state, account_id))
 
+    @app.post("/api/v1/emails/search")
+    def search_emails(request: Request, body: dict):
+        # Search terms can contain email addresses. Keep them out of URLs.
+        text, state = body.get("query"), body.get("state")
+        if not isinstance(text, str) or len(text) > 160 or len(text.split()) > 12 or state not in (
+                None, "review_needed", "parse_failed", "parsed", "ignored"):
+            raise AppError("VALIDATION_ERROR", "请使用最多 12 个关键词，共 160 字以内", 422)
+        return page(request, s.mail.list(state=state, search=text))
+
     @app.post("/api/v1/emails/import")
     async def import_eml(request: Request, file: UploadFile = File(...)):
         raw = await file.read(MAX_EML_BYTES + 1)

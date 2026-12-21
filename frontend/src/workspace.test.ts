@@ -59,3 +59,25 @@ it('跟进默认次日本地时间，可编辑且不改阶段',()=>{
  expect(followDraft(firm,'2030-12-31')).toMatchObject({title:'准备面试 · 云帆 · 研发',date:'2031-01-01',time:'10:00',application_id:'f'})
  expect(firm.stage).toBe('interview')
 })
+
+import {reminderInput,reminderInstant} from './domain'
+it('准备提醒录入与回显使用同一个时区',()=>{
+ const stamp=reminderInstant('2032-04-08T17:10','Asia/Tokyo',+now)
+ expect(stamp).toBe('2032-04-08T08:10:00.000Z')
+ expect(reminderInput(stamp,'Asia/Tokyo')).toBe('2032-04-08T17:10')
+ expect(reminderInput(stamp,'Asia/Shanghai')).toBe('2032-04-08T16:10')
+ expect(reminderInstant('',zone,+now)).toBeNull()
+})
+it('不猜测不存在和重复的本地时刻，也不创建过期提醒',()=>{
+ expect(()=>reminderInstant('2030-03-10T02:30','America/New_York',0)).toThrow('不存在')
+ expect(()=>reminderInstant('2030-11-03T01:30','America/New_York',0)).toThrow('重叠')
+ expect(()=>reminderInstant('2030-01-01T00:00',zone,+now)).toThrow('未来')
+})
+
+import {letter} from './workspace'
+it('消息草稿不捏造岗位或日期',()=>{
+ const note=letter({...firm,position:null},'progress')
+ expect(note).toContain('云帆招聘团队')
+ expect(note).not.toMatch(/null|undefined|研发|\d/)
+ expect(letter(firm,'offer')).toContain('「研发」岗位')
+})

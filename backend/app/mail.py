@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from sqlalchemy import select
+from sqlalchemy.orm import load_only
 
 from app.domain import AppError, Temporal, iso, millis, validated
 from app.event_parser import action_blocks
@@ -484,10 +485,16 @@ class MailService:
                     mail.version += 1
                 session.delete(cache)
 
-    def serialize(self, mail, session, detail=False):
-        candidates=list(session.scalars(select(Candidate).where(Candidate.message_id==mail.id)
-                                        .order_by(Candidate.created_at,Candidate.id)))
+    def serialize(self, mail, session, detail=False, indexed=None):
+        if indexed is None:
+            candidates = list(session.scalars(select(Candidate).where(Candidate.message_id == mail.id)
+                                              .order_by(Candidate.created_at, Candidate.id)))
+        else:
+            candidates = indexed.get(mail.id, [])
+
         def temporal(candidate):
+            if indexed is not None:
+                return candidate.linked_time or candidate.candidate.get('temporal', {})
             task=session.get(Task,candidate.task_id) if candidate.task_id else None
             return task.temporal if task else candidate.candidate.get('temporal',{})
         candidates.sort(key=lambda candidate:(*event_order(temporal(candidate)),candidate.created_at,candidate.id))
@@ -510,14 +517,29 @@ class MailService:
         with self.db.read() as session:
             return self.serialize(get_record(session, Email, message_id), session, True)
 
-    def list(self, state=None, account_id=None):
+    def list(self, state=None, account_id=None, search=''):
         with self.db.read() as session:
-            query = select(Email).order_by(Email.created_at.desc(), Email.id)
+            query = select(Email).options(load_only(
+                Email.id, Email.version, Email.subject, Email.from_addr, Email.state, Email.header_date,
+                Email.internal_date, Email.created_at, Email.ignored_by_user, Email.text_truncated,
+                Email.classification)).order_by(Email.created_at.desc(), Email.id)
             if state:
                 query = query.where(Email.state == state)
             if account_id:
                 query = query.where(Email.id.in_(select(Occurrence.message_id).where(Occurrence.account_id == account_id)))
-            values=[self.serialize(m, session) for m in session.scalars(query)]
+            for term in search.split():
+                query = query.where((Email.subject + ' ' + Email.from_addr).icontains(term, autoescape=True))
+            # Each candidate needs the latest linked schedule (including manual reschedules).
+            # Restrict the join to the same filtered IDs without assembling large IN lists.
+            ids = query.with_only_columns(Email.id).order_by(None)
+            schedules = select(
+                Candidate.id, Candidate.created_at, Candidate.message_id, Candidate.state,
+                Candidate.candidate, Task.temporal.label('linked_time')
+            ).outerjoin(Task, Task.id == Candidate.task_id).where(Candidate.message_id.in_(ids))
+            indexed = {}
+            for row in session.execute(schedules):
+                indexed.setdefault(row.message_id, []).append(row)
+            values = [self.serialize(m, session, indexed=indexed) for m in session.scalars(query)]
             return sorted(values,key=lambda mail:(*event_order({'starts_at':mail['event_at'],
                 'local_date':mail['event_date'],'timezone':mail['event_timezone']}),mail['first_seen_at'],mail['id']))
 

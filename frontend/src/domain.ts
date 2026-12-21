@@ -55,3 +55,15 @@ export function taskGroup(task:{status:string;due_at?:string|null;starts_at?:str
  if(!value){if(!task.due_date)return 'undated';return task.due_date<today?'overdue':task.due_date===today?'today':'upcoming';}
  const day=localParts(new Date(value),displayZone).slice(0,10);if(new Date(value)<now)return 'overdue';if(day===today)return 'today';return 'upcoming';
 }
+
+// Preparation reminders are entered and displayed in the same profile timezone.
+export function reminderInput(stamp:string|null,zone=displayZone){
+ return stamp?localParts(new Date(stamp),zone):''
+}
+export function reminderInstant(value:string,zone=displayZone,now=Date.now()){
+ if(!value)return null
+ const [date,time]=value.split('T')
+ const stamp=temporalFromForm(date,time,'custom',zone).due_at
+ if(!stamp||Date.parse(stamp)<=now)throw new Error('请选择未来的准备提醒时刻')
+ return stamp
+}

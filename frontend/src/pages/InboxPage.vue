@@ -8,6 +8,9 @@ import Modal from '../components/Modal.vue';
 import TaskForm from '../components/TaskForm.vue';
 import EventTimeFields from '../components/EventTimeFields.vue';
 import {aiRuntimeMessage} from '../integrations';
+const query=ref(''),term=ref(''),progress=ref(''),stop=ref(false)
+const reports=ref<{name:string;message:string;ok:boolean;id?:string}[]>([])
+let serial=0
 const props=defineProps<{reviewOnly?:boolean}>()
 const mails=ref<Mail[]>([]),loading=ref(false),busy=ref(false),error=ref(''),message=ref(''),selected=ref<Mail>(),file=ref<HTMLInputElement>(),filter=ref(props.reviewOnly?'review':'all'),cursor=ref<string|null>(),edits=reactive<Record<string,any>>({}),tasks=ref<Task[]>([]),editingTask=ref<Task>();
 const openCandidates=computed(()=>selected.value?.candidates?.filter(c=>!c.state||c.state==='open')??[]);
@@ -16,8 +19,56 @@ const parseProgress=ref(''),parsingMode=ref('');let disposed=false;
 function isChange(c:Candidate){return Array.isArray(c.issues)&&c.issues.includes('CHANGE_REQUIRES_REVIEW');}
 function target(c:Candidate){return tasks.value.find(t=>t.id===edits[c.candidate_id]?.task_id);}
 function choices(c:Candidate){return tasks.value.filter(t=>!['done','cancelled'].includes(t.status)&&(c.kind==='custom'||t.kind===c.kind));}
-async function load(more=false){loading.value=true;try{const result=await requestPage<Mail>('/emails?limit=200'+(filter.value==='review'?'&state=review_needed':'')+(more&&cursor.value?'&cursor='+encodeURIComponent(cursor.value):''));mails.value=more?[...mails.value,...result.data]:result.data;cursor.value=result.next_cursor;}catch(e){error.value=errorText(e);}finally{loading.value=false;}}
-async function importFile(e:Event){const f=(e.target as HTMLInputElement).files?.[0];if(!f)return;error.value='';busy.value=true;try{const body=new FormData();body.append('file',f);const job=await request('/emails/import','POST',body);const result=await waitJob(job.job_id);const id=result.result?.message_id;if(id)await waitMail(id);message.value='邮件已导入，识别结果已更新。';await load();if(id)await open({id} as Mail);}catch(e){error.value=errorText(e);}finally{busy.value=false;if(file.value)file.value.value='';}}
+async function load(more=false){
+ const current=++serial
+ const suffix='?limit=200'+(more&&cursor.value?'&cursor='+encodeURIComponent(cursor.value):'')
+ const state=filter.value==='review'?'review_needed':filter.value==='failed'?'parse_failed':undefined
+ loading.value=true
+ try{
+  const result=term.value
+   ?await request<{data:Mail[];next_cursor?:string|null}>('/emails/search'+suffix,'POST',{query:term.value,state},undefined,true)
+   :await requestPage<Mail>('/emails'+suffix+(state?'&state='+state:''))
+  if(current!==serial||disposed)return
+  mails.value=more?[...mails.value,...result.data]:result.data
+  cursor.value=result.next_cursor
+ }catch(e){if(current===serial)error.value=errorText(e)}
+ finally{if(current===serial)loading.value=false}
+}
+function search(){
+ term.value=query.value.trim()
+ error.value='';mails.value=[];cursor.value=null
+ load()
+}
+async function importFile(e:Event){
+ const files=Array.from((e.target as HTMLInputElement).files??[])
+ if(file.value)file.value.value=''
+ if(!files.length||busy.value)return
+ if(files.length>30){error.value='每批最多选择 30 封邮件，请分批导入。';return}
+ if(files.length>1&&!confirm('将依次导入 '+files.length+' 封邮件，并使用当前识别设置。请确认文件已获授权。'))return
+ error.value='';message.value='';stop.value=false;reports.value=[];busy.value=true
+ try{
+  for(const f of files){
+   if(stop.value||disposed)break
+   progress.value='正在导入 '+(reports.value.length+1)+' / '+files.length
+   try{
+    if(!f.size||f.size>10*1024*1024||!f.name.toLowerCase().endsWith('.eml'))throw Error('请选择非空的 .eml 文件，单封不超过 10 MiB。')
+    const body=new FormData();body.append('file',f)
+    const job=await request('/emails/import','POST',body)
+    const result=await waitJob(job.job_id,{isCurrent:()=>!disposed})
+    if(disposed)break
+    const id=result.result?.message_id
+    if(!id)throw Error('没有收到邮件编号，请刷新列表核对。')
+    const saved=await waitMail(id)
+    reports.value.push({name:f.name,message:statusNames[saved.state]||'已处理',id,ok:true})
+   }catch(err){reports.value.push({name:f.name,message:errorText(err),ok:false})}
+  }
+  if(disposed)return
+  const ok=reports.value.filter(r=>r.ok).length
+  message.value='处理成功 '+ok+' 封，需核对 '+(reports.value.length-ok)+' 封，未处理 '+(files.length-reports.value.length)+' 封。重复邮件沿用原记录。'
+  await load()
+  if(files.length===1&&reports.value[0]?.id)await open({id:reports.value[0].id} as Mail)
+ }finally{busy.value=false;progress.value=''}
+}
 async function open(mail:Mail){try{parseProgress.value='';error.value='';selected.value=await request(`/emails/${mail.id}`);for(const c of selected.value?.candidates??[]){const end=endFromTemporal(c.temporal);edits[c.candidate_id]={selected:true,title:c.title,...formFromTemporal(c.temporal),endDate:end.date,endTime:end.time,location:c.event_details?.location??'',meeting_url:c.event_details?.meeting_url??'',task_id:'',action:/取消/.test(c.temporal.raw_text+' '+selected.value?.subject)?'cancel':'reschedule',change_details:Boolean(c.event_details?.location||c.event_details?.meeting_url)};}
  if(selected.value?.candidates?.some(isChange)){tasks.value=[];let next:string|null|undefined;do{const result=await requestPage<Task>('/tasks?limit=200'+(next?'&cursor='+encodeURIComponent(next):''));tasks.value.push(...result.data);next=result.next_cursor;}while(next);}
 }catch(e){error.value=errorText(e);}}
@@ -63,7 +114,17 @@ let refreshTimer:ReturnType<typeof setInterval>;
 onMounted(()=>{load();refreshTimer=setInterval(()=>{if(!document.hidden&&!selected.value&&!busy.value&&!cursor.value&&!loading.value)load();},30000);});
 onUnmounted(()=>{disposed=true;clearInterval(refreshTimer);});
 </script>
-<template><section class="page"><div class="page-eyebrow"><span class="tiny-line"/>从通知，到事件</div><div class="page-heading"><div><h1>收件识别</h1><p>按最早事件时间升序排列，时间未知的邮件排在最后。</p></div><input ref="file" type="file" accept=".eml,message/rfc822" hidden @change="importFile"><button class="button primary" :disabled="busy" @click="file?.click()"><Icon name="upload" :size="18"/>{{busy?'正在处理…':'导入 .eml 邮件'}}</button></div><div class="info-banner"><Icon name="mail" :size="22"/><div><strong>你的邮箱保持原样</strong><p>连接邮箱后，应用运行期间会按设置间隔自动扫描新邮件。明确事项自动生成待办，AI 建议进入待确认；省略年份使用设置中的默认年。</p></div></div><p v-if="error&&!selected" class="error-box" role="alert">{{error}}</p><p v-if="message" class="success-box" role="status">{{message}}</p><div class="section-toolbar"><div class="tabs"><button :class="{selected:filter==='all'}" @click="filter='all';load()">全部邮件</button><button :class="{selected:filter==='review'}" @click="filter='review';load()">待确认</button></div><button class="text-button" @click="load()">刷新</button></div><div v-if="loading" class="loading-block">正在读取邮件…</div><div v-else-if="!mails.length" class="empty-state"><Icon name="inbox" :size="36"/><h3>让招聘通知，变成清楚的下一步</h3><p>导入 .eml 邮件，或在设置中连接 QQ、163 或 126 邮箱。</p></div><button v-for="mail in mails" :key="mail.id" class="mail-row" @click="open(mail)"><span class="mail-icon"><Icon name="mail"/></span><span class="mail-main"><strong>{{mail.subject||'无主题邮件'}}</strong><small>{{mail.from_addr}}</small></span><span class="badge" :class="{warning:mail.state==='review_needed'}">{{statusNames[mail.state]??mail.state}}</span><span class="mail-date">{{mail.event_at?displayTime(mail.event_at):mail.event_date??'事件时间待定'}}</span><Icon name="chevron" :size="18"/></button><button v-if="cursor" class="button" @click="load(true)">加载更多邮件</button></section>
+<template><section class="page"><div class="page-eyebrow"><span class="tiny-line"/>从通知，到事件</div><div class="page-heading"><div><h1>收件识别</h1><p>一次可选 30 封 .eml，按事件时间排列，时间待定的邮件排在最后。</p></div><input ref="file" type="file" multiple accept=".eml,message/rfc822" hidden @change="importFile"><button class="button primary" :disabled="busy" @click="file?.click()"><Icon name="upload" :size="18"/>{{progress||(busy?'正在处理…':'导入 .eml 邮件')}}</button></div><div class="info-banner"><Icon name="mail" :size="22"/><div><strong>你的邮箱保持原样</strong><p>连接邮箱后，应用运行期间会按设置间隔自动扫描新邮件。明确事项自动生成待办，AI 建议进入待确认；省略年份使用设置中的默认年。</p></div></div><p v-if="error&&!selected" class="error-box" role="alert">{{error}}</p><p v-if="message" class="success-box" role="status">{{message}}</p><button v-if="progress" class="button" :disabled="stop" @click="stop=true">{{stop?'当前文件处理完后停止':'停止后续导入'}}</button>
+<details v-if="reports.length" class="batch-result" :open="reports.some(r=>!r.ok)">
+ <summary>本次导入明细 · {{reports.length}} 封</summary>
+ <ol><li v-for="(r,i) in reports" :key="i">{{r.name}} · <span :class="{danger:!r.ok}">{{r.message}}</span>
+ <button v-if="r.id" class="text-button" :disabled="busy" @click="open({id:r.id} as Mail)">查看邮件</button></li></ol>
+</details>
+<div class="section-toolbar"><div class="tabs"><button :class="{selected:filter==='all'}" @click="filter='all';search()">全部邮件</button><button :class="{selected:filter==='review'}" @click="filter='review';search()">待确认</button><button :class="{selected:filter==='failed'}" @click="filter='failed';search()">识别失败</button></div><button class="text-button" @click="load()">刷新</button></div>
+<form class="mail-tools" @submit.prevent="search">
+ <label class="search-field"><Icon name="search" :size="17"/><input v-model="query" aria-label="搜索邮件" type="search" maxlength="160" placeholder="搜索主题或发件人" @search="search"/></label>
+ <button class="button">搜索</button><button v-if="term" type="button" class="text-button" @click="query='';search()">清除</button>
+</form><div v-if="loading" class="loading-block">正在读取邮件…</div><div v-else-if="!mails.length&&(term||filter!=='all')" class="empty-block">{{term?'没有匹配的邮件。':filter==='review'?'待确认邮件已处理完。':'暂无识别失败的邮件。'}}</div><div v-else-if="!mails.length" class="empty-state"><Icon name="inbox" :size="36"/><h3>让招聘通知，变成清楚的下一步</h3><p>导入 .eml 邮件，或在设置中连接 QQ、163 或 126 邮箱。</p></div><button v-for="mail in mails" :key="mail.id" class="mail-row" @click="open(mail)"><span class="mail-icon"><Icon name="mail"/></span><span class="mail-main"><strong>{{mail.subject||'无主题邮件'}}</strong><small>{{mail.from_addr}}</small></span><span class="badge" :class="{warning:mail.state==='review_needed'}">{{statusNames[mail.state]??mail.state}}</span><span class="mail-date">{{mail.event_at?displayTime(mail.event_at):mail.event_date??'事件时间待定'}}</span><Icon name="chevron" :size="18"/></button><button v-if="cursor" class="button" @click="load(true)">加载更多邮件</button></section>
 <Modal v-if="selected" title="确认事件信息" wide @close="selected=undefined"><div class="review-layout"><div class="mail-evidence"><span class="overline">邮件来源</span><h3>{{selected.subject}}</h3><p class="muted">{{selected.from_addr}}</p><pre>{{selected.text_excerpt||'正文已清理，已保存的事件仍然保留。'}}</pre></div><div class="review-actions"><span class="overline">事件与建议</span>
 <fieldset v-for="c in openCandidates" :key="c.candidate_id" class="candidate-card" :disabled="busy" style="min-width:0">
 <span class="badge">{{c.parser_source==='ai'?'AI 建议 · 请审核':'本地规则识别'}}</span><template v-if="isChange(c)"><h3>处理事件变更</h3><label>要更新的原事件<select v-model="edits[c.candidate_id].task_id"><option value="">请选择，不会自动合并</option><option v-for="t in choices(c)" :key="t.id" :value="t.id">{{t.title}} · {{displayTime(t.starts_at??t.due_at)}}</option></select></label><div v-if="target(c)" class="subtle-box"><strong>原事件</strong><p>{{target(c)?.title}}</p><p>{{displayTime(target(c)?.starts_at??target(c)?.due_at)}}</p><p>{{target(c)?.event_details?.location||'地点未填写'}}</p></div><label>处理方式<select v-model="edits[c.candidate_id].action"><option value="reschedule">更新原事件时间</option><option value="cancel">取消原事件</option></select></label><template v-if="edits[c.candidate_id].action==='reschedule'"><EventTimeFields :fields="edits[c.candidate_id]" :kind="target(c)?.kind??c.kind" :temporal="c.temporal"/><label class="check-label"><input v-model="edits[c.candidate_id].change_details" type="checkbox"/>同时更新地点或会议链接</label><template v-if="edits[c.candidate_id].change_details"><label>新地点<input v-model="edits[c.candidate_id].location" maxlength="1000"/></label><label>新会议链接<input v-model="edits[c.candidate_id].meeting_url" type="url" maxlength="4096"/></label></template></template><button class="button primary" :disabled="busy||!target(c)" @click="resolve(c)">确认更新原事件</button></template>

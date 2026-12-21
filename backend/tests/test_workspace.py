@@ -88,3 +88,47 @@ def test_create_linked_followup_is_atomic_and_retryable(app, client):
     body['expected_application_version'] = closed['version']
     assert client.post('/api/v1/tasks', json=body).status_code == 409
     assert len(services.tasks.list()) == 1
+
+
+def test_search_mail_multiple_terms_literals_and_paging(client, app):
+    with app.state.services.db.tx() as session:
+        for i, subject in enumerate(['星云 50% 进展', '星云 笔试', '城市实验室']):
+            session.add(Email(canonical_digest=str(i), subject=subject, from_addr='HR@example.org',
+                              text_excerpt='private-body', text_hash=str(i), state='review_needed'))
+    def search(text, suffix='', state=None):
+        return client.post('/api/v1/emails/search?limit=1'+suffix, json={'query': text, 'state': state})
+    response = search('星云 hr')
+    assert response.status_code == 200 and 'private-body' not in response.text
+    assert response.json()['next_cursor']
+    later = search('星云 hr', '&cursor='+response.json()['next_cursor'])
+    assert later.json()['next_cursor'] is None
+    assert later.json()['data'][0]['id'] != response.json()['data'][0]['id']
+    assert search('%').json()['data'][0]['subject'] == '星云 50% 进展'
+    assert not search('星云', state='parse_failed').json()['data']
+    assert search('x'*161).status_code == 422
+
+
+def test_inbox_list_batches_candidate_queries(app):
+    from email.message import EmailMessage
+    s = app.state.services
+    for i in range(6):
+        mail = EmailMessage()
+        mail['Subject'] = f'星海科技面试邀请 {i}'
+        mail['From'] = 'hr@example.org'
+        mail.set_content(f'邀请您参加面试，时间为 2031年4月{i+1}日 14:00。')
+        s.mail.ingest(mail.as_bytes())
+    s.mail.parse_pending()
+    statements = []
+    def count(_conn, _cursor, statement, *_):
+        if statement.lstrip().upper().startswith('SELECT'):
+            statements.append(statement)
+    event.listen(s.db.engine, 'before_cursor_execute', count)
+    try:
+        rows = s.mail.list(search='星海')
+        assert len(rows) == 6 and len(statements) == 2
+    finally:
+        event.remove(s.db.engine, 'before_cursor_execute', count)
+    for row in rows:
+        detail = s.mail.get(row['id'])
+        assert detail['candidates']
+        assert all(row[key] == detail[key] for key in ('event_at', 'event_date', 'event_timezone'))

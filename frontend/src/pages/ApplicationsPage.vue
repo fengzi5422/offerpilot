@@ -6,6 +6,7 @@ import type {Task} from '../types';
 import {active as isOpen,followDraft,type Opportunity} from '../workspace';
 import {dayKey} from '../calendar';
 import {formFromTemporal} from '../domain';
+import FollowLetter from '../components/FollowLetter.vue';
 import TaskForm from '../components/TaskForm.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
@@ -124,6 +125,7 @@ onMounted(load);
    <p v-if="modalError" class="error-box" role="alert">{{modalError}}</p><p v-if="notice" class="success-box" role="status">{{notice}}</p>
   </div></form>
   <template v-if="selected">
+   <FollowLetter v-if="selected.stage!=='closed'" :key="selected.id+'-'+selected.company+'-'+selected.position" :application="selected"/>
    <section class="board-detail-section"><h3>关联任务 <span>{{selected.tasks.length}}</span></h3><p class="field-help">只调整归属；任务的状态、时间和提醒不会自动改变。</p>
     <div v-for="task in selected.tasks" :key="task.id" class="linked-task">
      <strong>{{task.title}}</strong><div class="task-meta"><span class="tag">{{kindNames[task.kind]??'其他事项'}}</span><span>{{statusNames[task.status]??'待处理'}}</span><span>{{task.due_date??displayTime(task.starts_at??task.due_at)}}</span><span>{{task.source?.preparation_id?'准备事项':task.source?'来自招聘邮件':'手动添加'}}</span></div>

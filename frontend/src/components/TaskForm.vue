@@ -9,7 +9,7 @@ import PreparationChecklist from './PreparationChecklist.vue';
 import ApplicationLink from './ApplicationLink.vue';
 import type {Opportunity,followDraft} from '../workspace';
 import {shiftDate,dayKey} from '../calendar';
-const props=defineProps<{task?:Task;draft?:ReturnType<typeof followDraft>;applications?:Opportunity[]}>();
+const props=defineProps<{task?:Task;draft?:Partial<ReturnType<typeof followDraft>>;applications?:Opportunity[]}>();
 const emit=defineEmits<{saved:[];cancel:[]}>();
 const original:Temporal=props.task?.temporal??{kind:'unknown',raw_text:'',timezone:formFromTemporal().timezone,timezone_source:'user_confirmed',precision:'unknown',needs_confirmation:true};
 const end=endFromTemporal(original);
@@ -53,7 +53,7 @@ async function snooze(r:any){busy.value=true;try{await request(`/reminders/${r.i
 <div v-if="!task" class="quick-dates">
  <button v-for="n in [0,1,3,7]" :key="n" type="button" class="button" @click="fields.date=shiftDate(dayKey(new Date(),fields.timezone),n)">{{n===0?'今天':n===1?'明天':n+' 天后'}}</button>
 </div>
-<p v-if="draft" class="field-help">默认明天 10:00，可调整。保存后仅创建本地待办，不会发送邮件。</p>
+<p v-if="draft?.application_id" class="field-help">默认明天 10:00，可调整。保存后仅创建本地待办，不会发送邮件。</p>
 <EventTimeFields :fields="fields" :kind="fields.kind"/>
 <label>地点<input v-model="fields.location" maxlength="1000" placeholder="例如：上海市示例路 100 号，或线上"/></label>
 <label>会议链接<input v-model="fields.meeting_url" type="url" maxlength="4096" placeholder="https://…"/></label>

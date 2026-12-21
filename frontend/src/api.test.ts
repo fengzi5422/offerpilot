@@ -35,3 +35,12 @@ it('explains mail body fetch failure without asking for a replacement credential
  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,json:async()=>({data:{kind:'mail_sync',status:'failed',error_code:'MAIL_FETCH_FAILED'}})})));
  await expect(waitJob('example')).rejects.toThrow('读取');
 });
+it('keeps retries of the same upload distinct from the next email',async()=>{
+ const fetch=vi.fn().mockRejectedValue(new Error('network'))
+ vi.stubGlobal('fetch',fetch)
+ const first=new FormData(),second=new FormData()
+ for(const body of [first,first,second])await request('/emails/import','POST',body).catch(()=>{})
+ const keys=fetch.mock.calls.map(c=>c[1].headers['Idempotency-Key'])
+ expect(keys[0]).toEqual(keys[1])
+ expect(keys[2]).not.toEqual(keys[1])
+})
