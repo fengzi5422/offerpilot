@@ -3,13 +3,17 @@ import {computed,onMounted,reactive,ref} from 'vue';
 import {ApiError,errorText,request,requestPage} from '../api';
 import {displayTime,kindNames,statusNames} from '../domain';
 import type {Task} from '../types';
+import {active as isOpen,followDraft,type Opportunity} from '../workspace';
+import {dayKey} from '../calendar';
+import {formFromTemporal} from '../domain';
+import TaskForm from '../components/TaskForm.vue';
 import Icon from '../components/Icon.vue';
 import Modal from '../components/Modal.vue';
 import MailSource from '../components/MailSource.vue';
 
 interface BoardTask extends Task {application_id:string|null}
 interface HistoryEntry {id:string;action:string;at:string;actor:string;old_stage?:string|null;new_stage?:string;task_id?:string;old_application_id?:string|null;new_application_id?:string|null}
-interface Application {id:string;version:number;company:string;position:string|null;stage:string;source:string;tasks:BoardTask[];history:HistoryEntry[]}
+interface Application extends Opportunity {id:string;version:number;company:string;position:string|null;stage:string;source:string;tasks:BoardTask[];history:HistoryEntry[]}
 const stages=[['applied','已投递'],['assessment','测评'],['written_exam','笔试'],['interview','面试'],['awaiting_result','等结果'],['offer','录用通知'],['closed','已关闭']];
 const names=Object.fromEntries(stages);
 const applications=ref<Application[]>([]),tasks=ref<BoardTask[]>([]),loading=ref(false),busy=ref(false),error=ref(''),modalError=ref(''),notice=ref('');
@@ -19,7 +23,20 @@ const selected=computed(()=>applications.value.find(application=>application.id=
 const candidates=computed(()=>tasks.value.filter(task=>task.application_id!==selectedId.value));
 const chosen=computed(()=>tasks.value.find(task=>task.id===chosenTask.value));
 const active=computed(()=>applications.value.filter(application=>application.stage!=='closed').length);
-const groups=computed(()=>stages.map(([stage,label])=>({stage,label,items:applications.value.filter(application=>application.stage===stage&&`${application.company} ${application.position??''}`.toLowerCase().includes(search.value.trim().toLowerCase()))})));
+const noNext=ref(false), follow=ref<ReturnType<typeof followDraft>>()
+const openApps=computed(()=>applications.value.filter(a=>a.stage!=='closed'))
+const nextTasks=computed(()=>new Map(applications.value.map(a=>[a.id,a.tasks.filter(isOpen).sort((x,y)=>
+ (x.starts_at||x.due_at||x.due_date||'z').localeCompare(y.starts_at||y.due_at||y.due_date||'z'))[0]])))
+const gaps=computed(()=>openApps.value.filter(a=>!nextTasks.value.get(a.id)).length)
+function schedule(a:Application){
+ follow.value=followDraft(a, dayKey(new Date(),formFromTemporal().timezone))
+}
+async function scheduled(){
+ follow.value=undefined
+ await load()
+}
+const groups=computed(()=>stages.map(([stage,label])=>({stage,label,items:applications.value.filter(application=>application.stage===stage&&(!noNext.value||stage!=='closed'&&!nextTasks.value.get(application.id))&&`${application.company} ${application.position??''}`.toLowerCase().includes(search.value.trim().toLowerCase()))})));
+const filteredGroups=computed(()=>groups.value.filter(group=>group.items.length||(!noNext.value&&!search.value.trim())))
 const history=computed(()=>(selected.value?.history??[]).filter(entry=>entry.action!=='application.changed').slice().reverse());
 function applicationLabel(id:string|null|undefined){const application=applications.value.find(item=>item.id===id);return application?`${application.company} · ${application.position||'岗位未填写'}`:id?'原申请':'未关联申请';}
 function taskLabel(id:string|undefined){return tasks.value.find(task=>task.id===id)?.title??'任务';}
@@ -77,20 +94,26 @@ onMounted(load);
  <section class="page applications-page">
   <div class="page-eyebrow"><span class="tiny-line"/>每一份申请，都有自己的下一步</div>
   <div class="page-heading"><div><h1>看见求职的进展</h1><p>按公司与岗位整理申请，阶段由你亲自决定。</p></div><button class="button primary" @click="open()"><Icon name="plus" :size="18"/>新建申请</button></div>
-  <div class="application-summary" aria-label="申请概览"><div><strong>{{active}}</strong><span>进行中的申请</span></div><div><strong>{{applications.filter(item=>item.stage==='offer').length}}</strong><span>份录用通知</span></div><p>同一家公司，不同岗位各自记录。<br>任务关联可以调整，提醒时间继续保留。</p></div>
+  <div class="application-summary" aria-label="申请概览"><div><strong>{{active}}</strong><span>进行中的申请</span></div><div><strong>{{applications.filter(item=>item.stage==='offer').length}}</strong><span>份录用通知</span></div><button class="button gap-filter" :aria-pressed="noNext" @click="noNext=!noNext">{{noNext?'查看全部申请':'尚无下一步 · '+gaps}}</button></div>
   <div class="section-toolbar board-toolbar"><label class="board-search">查找申请<input v-model="search" type="search" placeholder="公司或岗位名称"/></label><button class="text-button" :disabled="loading" @click="load">刷新申请</button></div>
   <p v-if="error" class="error-box" role="alert">{{error}}</p>
   <div v-if="loading&&!applications.length" class="loading-block" role="status"><span class="spinner"/>正在整理申请…</div>
+  <div v-else-if="!filteredGroups.length" class="empty-block"><h3>没有匹配的申请</h3><button class="button" @click="search='';noNext=false">清除筛选</button></div>
   <div v-else class="application-board" :aria-busy="loading">
-   <section v-for="group in groups" :key="group.stage" class="application-column" :aria-label="group.label">
+   <section v-for="group in filteredGroups" :key="group.stage" class="application-column" :class="{vacant:!group.items.length}" :aria-label="group.label">
     <h2><span class="stage-mark" :class="group.stage"/>{{group.label}}<span class="stage-count">{{group.items.length}}</span></h2>
-    <button v-for="application in group.items" :key="application.id" class="application-card" @click="open(application)">
+    <article v-for="application in group.items" :key="application.id" class="board-record">
+    <button class="application-card" @click="open(application)">
      <span class="application-company">{{application.company}}<Icon name="chevron" :size="15"/></span><strong>{{application.position||'岗位未填写'}}</strong><span class="application-meta"><span>{{application.tasks?.length??0}} 项关联任务</span><span>{{sourceLabel(application.source)}}</span></span>
+     <span v-if="nextTasks.get(application.id)" class="next-task">下一步 · {{nextTasks.get(application.id)?.title}}</span>
     </button>
+    <button v-if="application.stage!=='closed'" class="text-button follow-button" @click="schedule(application)"><Icon name="plus" :size="14"/>安排跟进</button>
+    </article>
     <p v-if="!group.items.length" class="column-empty">{{search?'没有匹配的申请':'还没有这一阶段的申请'}}</p>
    </section>
   </div>
  </section>
+ <Modal v-if="follow" title="安排跟进" @close="follow=undefined"><TaskForm :applications="openApps" :draft="follow" @saved="scheduled" @cancel="follow=undefined"/></Modal>
  <Modal v-if="opened" :title="selected?'申请详情':'新建申请'" wide @close="opened=false">
   <form @submit.prevent="save"><div class="form-body">
    <label>公司名称<input v-model="draft.company" required maxlength="200" :disabled="busy" placeholder="例如：示例科技"/></label>
@@ -119,4 +142,5 @@ onMounted(load);
 <style scoped>
 .applications-page{max-width:1500px}.application-summary{display:flex;align-items:center;gap:34px;background:#f1f3e9;border:1px solid #e3e8da;border-radius:9px;padding:25px 28px;margin-bottom:25px}.application-summary>div{display:flex;align-items:baseline;gap:12px}.application-summary strong{font:36px Georgia,serif;color:#3f5d3d}.application-summary span{font-size:11px;color:#7f8c71}.application-summary p{margin-left:auto;font-size:11px;color:#8e9c82;line-height:1.9}.board-toolbar{gap:20px;padding-bottom:16px}.board-search{display:flex;flex-direction:row;gap:12px;align-items:center;font-size:11px;color:#7a886e}.board-search input{width:230px;min-height:36px}.application-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;align-items:start}.application-column{min-width:0;border:1px solid #e3e8db;border-radius:8px;background:#f2f4ec;padding:15px 13px;min-height:180px}.application-column h2{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;margin:2px 2px 17px}.stage-mark{height:7px;width:7px;border-radius:50%;background:#9ba993}.stage-mark.interview{background:#608c74}.stage-mark.offer{background:#b89557}.stage-mark.closed{background:#b3b8ab}.stage-count{margin-left:auto;color:#9ba58f;font-size:10px}.application-card{display:grid;width:100%;gap:12px;text-align:left;padding:16px 14px;margin-top:10px;border:1px solid #e0e7d8;border-radius:6px;background:white;transition:border-color .15s,box-shadow .15s}.application-card:hover{border-color:#acbea1;box-shadow:0 2px 7px #334b3110}.application-company{display:flex;justify-content:space-between;gap:10px;font-size:13px;overflow-wrap:anywhere;line-height:1.6}.application-company svg{flex-shrink:0;margin-top:3px;color:#a1ae95}.application-card>strong{font-size:12px;font-weight:400;color:#7d8d71;overflow-wrap:anywhere}.application-meta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#9ba58f;flex-wrap:wrap}.column-empty{font-size:11px;color:#a0aa94;padding:22px 2px;line-height:1.7}.board-detail-section{padding:24px 26px;border-top:1px solid var(--line);overflow-wrap:anywhere}.board-detail-section h3{font-size:14px;font-weight:500;margin-bottom:13px}.board-detail-section h3>span{color:#96a189;font-size:11px;margin-left:5px}.linked-task{padding:16px 0;border-bottom:1px solid var(--line)}.linked-task>strong{font-size:13px;font-weight:500;line-height:1.8}.linked-actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-top:16px}.linked-actions label{flex:1;min-width:160px}.linked-actions button{flex-shrink:0}.association-picker{padding-top:22px}.task-source{margin-top:16px}.task-source summary{font-size:11px;cursor:pointer;color:#718364;margin-bottom:12px}.application-history{list-style:none;padding:0 0 0 10px;margin:20px 0 0;border-left:1px solid #dce4d2}.application-history li{position:relative;display:grid;gap:7px;padding:0 0 22px 15px}.application-history li:before{content:'';position:absolute;left:-14px;top:5px;width:7px;height:7px;border-radius:50%;background:#9aaf88;border:2px solid #fafbf6}.application-history li strong{font-size:12px;font-weight:400;line-height:1.8}.application-history li span{font-size:10px;color:#9aa58e}.application-history li:last-child{padding-bottom:0}
 @media(min-width:1500px){.application-board{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:1100px){.application-board{grid-template-columns:repeat(2,minmax(0,1fr))}.application-summary{flex-wrap:wrap;gap:20px}.application-summary p{margin-left:0;flex-basis:100%}}@media(max-width:600px){.application-board{grid-template-columns:1fr}.application-summary{padding:20px}.board-toolbar{align-items:flex-end}.board-search{flex-direction:column;align-items:flex-start;gap:7px;min-width:0}.board-search input{width:100%;min-width:0}.board-detail-section{padding:20px 18px}.linked-actions label{flex-basis:100%}.application-column{min-height:130px}.application-summary>div{gap:8px}}
+@media(max-width:700px){.application-column.vacant{display:none}.application-board{grid-template-columns:minmax(0,1fr)}.application-summary{gap:12px;padding:15px}}
 </style>
