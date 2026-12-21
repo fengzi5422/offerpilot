@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const webTrial=import.meta.env.MODE==='trial'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {request,errorText} from '../api'
 import type {Task} from '../types'
@@ -74,7 +75,7 @@ async function close(saved=false){
 }
 async function action(task:Pick<Task,'id'|'title'|'version'>,name:string){
  if(busy.value)return
- if(name==='cancel'&&!confirm('取消「'+task.title+'」并停止相关提醒？可以在已取消中重新打开。'))return
+ if(name==='cancel'&&!confirm('取消「'+task.title+'」'+(webTrial?'':'并停止相关提醒')+'？可以在已取消中重新打开。'))return
  busy.value=task.id;notice.value='';undo.value=undefined
  try{
    const updated=await request<Task>('/tasks/'+task.id+'/'+name,'POST',{expected_version:task.version})
@@ -139,7 +140,7 @@ onUnmounted(()=>{generation++;clearInterval(timer);document.removeEventListener(
         <div v-if="!visible.length" class="empty-block">
           <Icon :name="data.tasks.length?'search':'calendar'" :size="30"/>
           <h3>{{data.tasks.length?'当前条件下没有事项':'从第一份申请开始'}}</h3>
-          <p>{{data.tasks.length?'可以选择其他日期，或返回全部待办。':'先添加面试和截止日期。也可以导入 .eml 邮件，不必绑定邮箱。'}}</p>
+          <p>{{data.tasks.length?'可以选择其他日期，或返回全部待办。':webTrial?'打开收件识别核对邀请，或添加一条待办。':'先添加面试和截止日期。也可以导入 .eml 邮件，不必绑定邮箱。'}}</p>
           <button v-if="data.tasks.length" class="button" @click="reset">查看全部待办</button>
           <button v-else class="button" @click="emit('navigate','applications')">去申请看板</button>
         </div>
@@ -182,7 +183,7 @@ onUnmounted(()=>{generation++;clearInterval(timer);document.removeEventListener(
           <div class="rail-head"><h2>日程检查</h2><Icon name="clock" :size="18"/></div>
           <button class="rail-link" @click="reset();change('conflict')">涉及时间冲突 <b>{{model.overlaps.size}} 项</b></button>
           <button class="rail-link" @click="reset();change('uncertain')">尚未确认时刻 <b>{{working.filter(r=>!r.task.confirmed).length}} 项</b></button>
-          <p>只有确认具体时刻后才安排提醒。上次读取 {{clock(data.as_of)}}</p>
+          <p>{{webTrial?'确认具体时间后可导出日历。':'只有确认具体时刻后才安排提醒。'}}上次读取 {{clock(data.as_of)}}</p>
         </section>
       </aside>
     </div>

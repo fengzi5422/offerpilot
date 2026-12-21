@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:trial": "vue-tsc -p tsconfig.trial.json && vite build --mode trial --config vite.trial.ts"
   },
   "dependencies": {
     "vue": "^3.5.22"

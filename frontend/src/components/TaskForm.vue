@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const webTrial = import.meta.env.MODE === 'trial'
 import {reactive,ref} from 'vue';
 import type {Task,Temporal} from '../types';
 import {formFromTemporal,endFromTemporal,reviewTemporal,kindNames,displayTime,changedFields,statusNames} from '../domain';
@@ -27,7 +28,7 @@ async function save(){if(busy.value||preparationBusy.value||linkBusy.value||stal
  if(!props.task||timeChanged){
   const temporal=reviewTemporal(original,fields,fields.kind);
   if(!props.task)temporal.raw_text=fields.date+(fields.time?' '+fields.time:'');
-  if(props.task&&!confirm(`原时间：${displayTime(props.task.starts_at??props.task.due_at)}\n新时间：${fields.date||'未确定'} ${fields.time||'具体时刻待确认'}\n保存后旧提醒将失效并按新时间安排。是否继续？`))return;
+  if(props.task&&!confirm(`原时间：${displayTime(props.task.starts_at??props.task.due_at)}\n新时间：${fields.date||'未确定'} ${fields.time||'具体时刻待确认'}\n${webTrial?'':'保存后旧提醒将失效并按新时间安排。'}是否继续？`))return;
   changes.temporal=temporal;
  }
  if(props.task)await request(`/tasks/${props.task.id}`,'PATCH',{expected_version:parentVersion.value,changes});

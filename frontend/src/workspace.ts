@@ -70,7 +70,8 @@ export function plan(data:Snapshot,now:Date){
 }
 export function followDraft(app:Opportunity,today:string){
   const action:Record<string,string>={interview:'准备面试',assessment:'完成测评',written_exam:'准备笔试',offer:'核对录用条件',awaiting_result:'跟进面试结果',applied:'跟进投递进度'}
-  return {title:[action[app.stage]||'跟进申请',app.company,app.position].filter(Boolean).join(' · ').slice(0,200),
+  if(import.meta.env.MODE==='trial'&&app.id==='campus')action.written_exam='跟进笔试安排'
+ return {title:[action[app.stage]||'跟进申请',app.company,app.position].filter(Boolean).join(' · ').slice(0,200),
     kind:app.stage==='offer'?'offer':'custom',date:shiftDate(today,1),time:'10:00',application_id:app.id}
 }
 

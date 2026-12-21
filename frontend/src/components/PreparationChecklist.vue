@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const webTrial = import.meta.env.MODE === 'trial'
 import {computed,onMounted,ref} from 'vue';
 import {ApiError,errorText,request} from '../api';
 import {displayTime,formFromTemporal,reminderInput as localInput,reminderInstant as explicitTime} from '../domain';
@@ -26,17 +27,17 @@ onMounted(load);
 <template>
 <section class="preparation-checklist" aria-labelledby="preparation-heading">
  <div class="preparation-heading"><div><p class="eyebrow">BEFORE THE DAY</p><h3 id="preparation-heading">准备事项 <span>{{completed}} / {{items.length}}</span></h3></div><button type="button" class="text-button" :disabled="blocked" @click="applyTemplate">添加准备模板</button></div>
- <p class="preparation-hint">清单修改即时保存。只有选择提醒时刻后，才会添加一条独立准备提醒。</p>
+ <p class="preparation-hint">清单修改即时保存。<span v-if="!webTrial">只有选择提醒时刻后，才会添加一条独立准备提醒。</span></p>
  <p v-if="notice" class="notice" role="status">{{notice}}</p>
  <p v-if="loading" class="muted" role="status">正在读取准备清单…</p>
  <ul v-else class="preparation-items">
   <li v-for="item in items" :key="item.id" :class="{completed:item.completed}">
    <template v-if="editId!==item.id"><label class="check-item"><input type="checkbox" :checked="item.completed" :disabled="blocked" @change="toggle(item)"/><span>{{item.text}}</span></label><p v-if="item.remind_at" class="preparation-reminder">准备提醒：{{displayTime(item.remind_at)}}</p><div class="item-actions"><button type="button" class="text-button" :disabled="blocked" @click="edit(item)">编辑</button><button type="button" class="text-button" :disabled="blocked" @click="remove(item)">删除</button></div></template>
-   <div v-else class="preparation-editor"><label>准备内容<input v-model="editText" maxlength="200" :disabled="blocked" @keydown.enter.prevent="saveEdit(item)"/></label><label>准备提醒时刻（可选，{{timezone}}）<input v-model="editAt" type="datetime-local" :disabled="blocked"/></label><div class="item-actions"><button type="button" class="button" :disabled="blocked" @click="editId=null">取消编辑</button><button type="button" class="button primary" :disabled="blocked" @click="saveEdit(item)">保存准备事项</button></div></div>
+   <div v-else class="preparation-editor"><label>准备内容<input v-model="editText" maxlength="200" :disabled="blocked" @keydown.enter.prevent="saveEdit(item)"/></label><label v-if="!webTrial">准备提醒时刻（可选，{{timezone}}）<input v-model="editAt" type="datetime-local" :disabled="blocked"/></label><div class="item-actions"><button type="button" class="button" :disabled="blocked" @click="editId=null">取消编辑</button><button type="button" class="button primary" :disabled="blocked" @click="saveEdit(item)">保存准备事项</button></div></div>
   </li>
  </ul>
  <p v-if="!loading&&!items.length" class="preparation-empty">还没有准备事项。可以添加模板，也可以写下自己的计划。</p>
- <div class="preparation-editor"><label>添加准备事项<input v-model="text" maxlength="200" placeholder="例如：准备项目介绍、测试摄像头" :disabled="blocked" @keydown.enter.prevent="add"/></label><label>准备提醒时刻（可选，{{timezone}}）<input v-model="remindAt" type="datetime-local" :disabled="blocked"/></label><button type="button" class="button" :disabled="blocked||!text.trim()" @click="add">添加准备事项</button></div>
+ <div class="preparation-editor"><label>添加准备事项<input v-model="text" maxlength="200" placeholder="例如：准备项目介绍、测试摄像头" :disabled="blocked" @keydown.enter.prevent="add"/></label><label v-if="!webTrial">准备提醒时刻（可选，{{timezone}}）<input v-model="remindAt" type="datetime-local" :disabled="blocked"/></label><button type="button" class="button" :disabled="blocked||!text.trim()" @click="add">添加准备事项</button></div>
  <p v-if="error" class="error-box" role="alert">{{error}}</p>
 </section>
 </template>
