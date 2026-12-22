@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const props=defineProps<{initialDay?:string}>()
 const webTrial = import.meta.env.MODE === 'trial'
 import CalendarExport from '../components/CalendarExport.vue';
 import {computed,onMounted,onUnmounted,ref} from 'vue';
@@ -40,7 +41,7 @@ async function move(offset:number){first.value=shiftDate(first.value,offset);awa
 async function jumpTo(){if(jump.value){first.value=weekStart(jump.value);await load();}}
 async function edit(task?:Task,day?:string){try{draft.value=day?{date:day}:undefined;selected.value=task?await request(`/tasks/${task.id}`):undefined;editor.value=true;}catch(e){error.value=errorText(e);}}
 async function saved(){editor.value=false;await load();}
-onMounted(async()=>{try{zone.value=(await request('/settings')).timezone;first.value=weekStart(today.value);await load();}catch(e){error.value=errorText(e);loading.value=false;}});
+onMounted(async()=>{try{zone.value=(await request('/settings')).timezone;first.value=weekStart(props.initialDay||today.value);await load();}catch(e){error.value=errorText(e);loading.value=false;}});
 </script>
 <template><section class="page calendar-page"><div class="page-eyebrow"><span class="tiny-line"/>为重要的见面，留出时间</div><div class="page-heading"><div><h1>事件日历</h1><p>查看一周安排，提前留意时间冲突。</p></div><button class="button primary" @click="edit()"><Icon name="plus" :size="18"/>添加事件</button></div>
 <CalendarExport/><div class="section-toolbar calendar-toolbar"><strong v-if="first">{{first}} — {{shiftDate(first,6)}}</strong><div class="button-row"><label class="calendar-jump">跳转日期<input v-model="jump" type="date" :disabled="loading" @change="jumpTo"/></label><button class="button" :disabled="loading" @click="move(-7)">上一周</button><button class="button" :disabled="loading" @click="first=weekStart(today);load()">本周</button><button class="button" :disabled="loading" @click="move(7)">下一周</button><button class="text-button" :disabled="loading" @click="load">刷新</button></div></div>

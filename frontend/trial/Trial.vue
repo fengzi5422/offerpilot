@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {ref,computed} from 'vue'
+import MailImport from './MailImport.vue'
 import Tasks from '../src/pages/TasksPage.vue'
 import Board from '../src/pages/ApplicationsPage.vue'
 import Calendar from '../src/pages/CalendarPage.vue'
@@ -8,7 +9,7 @@ import Modal from '../src/components/Modal.vue'
 import TaskForm from '../src/components/TaskForm.vue'
 import {followDraft} from '../src/workspace'
 import {dayKey} from '../src/calendar'
-import {snapshot,reset,choices,record,invite,volatile,zone,type Outcome} from './store'
+import {snapshot,reset,openDemo,choices,record,invite,volatile,zone,type Outcome} from './store'
 
 const tabs={inbox:'收件识别',tasks:'今日待办',board:'申请看板',calendar:'事件日历'}
 const state=ref(snapshot()),page=ref('inbox'),editor=ref(false),revision=ref(0)
@@ -20,14 +21,24 @@ const draft=computed(()=>{
  const app=state.value.applications[0]!
  return {...followDraft(app,dayKey(new Date(),zone)),title:suggestion[outcome.value]+' · '+app.company}
 })
-function navigate(to:string){
+const calendarDay=ref(''),demo=ref(false)
+function showCase(){
+ openDemo()
+ state.value=snapshot()
+ demo.value=true
+ window.scrollTo(0,0)
+}
+function navigate(to:string,day?:string){
+ calendarDay.value=day||''
+ demo.value=to==='review'&&state.value.applications[0]?.id==='campus'
+
  page.value=to==='review'?'inbox':to==='applications'?'board':to
  state.value=snapshot()
  window.scrollTo(0,0)
 }
 function choose(value:Outcome){record(value);state.value=snapshot()}
 function restart(){
- if(!confirm('清空本标签页的体验记录，恢复最初的笔试邀请？'))return
+ if(!confirm('清空本标签页的待办、申请和邮件草稿？'))return
  reset();revision.value++;navigate('inbox')
 }
 </script>
@@ -37,7 +48,7 @@ function restart(){
   <a href="./" class="brand" @click.prevent="navigate('inbox')"><span class="brand-mark"><Icon name="leaf" :size="25"/></span><span>OfferPilot<small>求职工作台 · 在线体验</small></span></a>
   <div class="nav-label">我的求职空间</div>
   <nav><button v-for="(label,key) in tabs" :key="key" :aria-label="label" :title="label" :aria-current="page===key?'page':undefined" :class="{active:page===key}" @click="navigate(key)"><Icon :name="key"/>{{label}}</button></nav>
-  <div class="sidebar-note"><p>从一封通知开始，<br>安排下一步。</p><span>脱敏案例 · 仅本页保存</span></div>
+  <div class="sidebar-note"><p>从一封通知开始，<br>安排下一步。</p><span>SenseNova · 人工核对</span></div>
   <a class="sidebar-help" href="../index.html#work/offerpilot/show">返回作品集 <Icon name="arrow" :size="16"/></a>
   <div class="local-status"><i/>网页版<span>1.1.0-rc.1</span></div>
  </aside>
@@ -49,8 +60,10 @@ function restart(){
     <a class="button" download href="./OfferPilot-1.1.0-rc.1.zip"><Icon name="download" :size="16"/> 下载 Windows 版</a>
    </div>
   </header>
-  <div class="privacy" role="status">{{volatile?'存储不可用，刷新后清空':'仅当前标签页保存'}} · 不发提醒或邮件 · 请勿输入隐私信息</div>
-  <section v-if="page==='inbox'" class="page review">
+  <div class="privacy" role="status">{{volatile?'存储不可用，刷新后清空':'日程仅保存在当前标签页'}} · 不发提醒或邮件 · 请勿输入隐私信息</div>
+  <MailImport v-show="page==='inbox'&&!demo" :key="revision" @navigate="navigate" @demo="showCase"/>
+  <section v-if="page==='inbox'&&demo" class="page review">
+   <button class="text-button" @click="demo=false">‹ 返回导入邮件</button>
    <div class="page-heading"><div><div class="page-eyebrow"><span class="tiny-line"/>真实邀请 · 已脱敏</div><h1>核对笔试邀请</h1></div>
     <button class="text-button" @click="navigate('board')">查看申请看板 <Icon name="arrow" :size="16"/></button>
    </div>
@@ -84,7 +97,7 @@ function restart(){
   </section>
   <Tasks v-else-if="page==='tasks'" :key="revision" @navigate="navigate"/>
   <Board v-else-if="page==='board'"/>
-  <Calendar v-else-if="page==='calendar'"/>
+  <Calendar v-else-if="page==='calendar'" :initial-day="calendarDay"/>
   <footer class="app-footer">邮箱同步和系统提醒可在 Windows 桌面版使用。</footer>
  </main>
  <Modal v-if="editor" title="安排跟进" @close="editor=false"><TaskForm :applications="state.applications" :draft="draft" @saved="editor=false;navigate('tasks')" @cancel="editor=false"/></Modal>

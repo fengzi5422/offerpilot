@@ -1,3 +1,4 @@
+import {prepare} from './mail'
 import {ref} from 'vue'
 import type {Task, Temporal} from '../src/types'
 import type {Opportunity} from '../src/workspace'
@@ -26,15 +27,14 @@ interface Store {sequence:number;applications:Company[];tasks:RecordTask[];outco
 const key='offerpilot:web:1'
 const timestamp=()=>new Date().toISOString()
 function empty():Store {
- return {sequence:0,applications:[{id:'campus',company:invite.company,position:null,
-   stage:'written_exam',source:'mail',updated_at:timestamp(),history:[],version:1}],
+ return {sequence:0,applications:[],
    tasks:[],outcome:'pending'}
 }
 export const volatile=ref(false)
 function restore():Store {
  try {
   const value=JSON.parse(sessionStorage.getItem(key)||'null')
-  if(value && Array.isArray(value.tasks)&&value.applications?.[0]?.id==='campus'
+  if(value && Array.isArray(value.tasks)&&Array.isArray(value.applications)
     &&Object.hasOwn(choices,value.outcome))return value
  }catch{volatile.value=true}
  return empty()
@@ -44,6 +44,13 @@ export function snapshot(){return structuredClone(data)}
 function persist(){
  try{sessionStorage.setItem(key,JSON.stringify(data));volatile.value=false}
  catch{volatile.value=true}
+}
+export function openDemo(){
+ if(!data.applications.some(a=>a.id==='campus')){
+  data.applications.unshift({id:'campus',company:invite.company,position:null,
+   stage:'written_exam',source:'mail',updated_at:timestamp(),history:[],version:1})
+  persist()
+ }
 }
 export function reset(){data=empty();persist()}
 export function record(value:Outcome){data.outcome=value;persist()}
@@ -102,7 +109,7 @@ function route(path:string,method:string,b:any){
  const [,group,id,op,itemId]=raw!.split('/')
  if(group==='settings')return {timezone:zone}
  if(group==='workspace')return {applications:data.applications,tasks:data.tasks.map(forView),
-  timezone:zone,as_of:timestamp(),review_count:Number(data.outcome==='pending')}
+  timezone:zone,as_of:timestamp(),review_count:Number(data.applications[0]?.id==='campus'&&data.outcome==='pending')}
  if(group==='calendar')return calendar(new URLSearchParams(query).get('start')!)
  if(group==='applications'){
   if(!id){
@@ -183,3 +190,26 @@ export async function request<T=any>(path:string,method='GET',body:unknown={}):P
  return structuredClone(result) as T
 }
 export async function requestPage<T>(path:string){return {data:await request<T[]>(path),next_cursor:null}}
+
+// The entire review is committed once. Neither source text nor model quotes are stored.
+export function confirmMail(draft:import('./mail').Recognition){
+ const {company:name,position,tasks,day}=prepare(draft)
+ const previous=snapshot()
+ try{
+  const stage=tasks.find(t=>['interview','written_exam','assessment','offer'].includes(t.kind))?.kind||'applied'
+  let app=data.applications.find(a=>a.id!=='campus'&&a.company===name&&a.position===position&&a.stage!=='closed')
+  if(!app){
+   app={company:name,position,id:uid(),version:0,history:[],source:'mail',stage,updated_at:timestamp()}
+   change(app,'created',{new_stage:stage})
+   data.applications.push(app)
+  }
+  for(const t of tasks){
+   const stamp=t.temporal.starts_at||t.temporal.due_at
+   if(data.tasks.some(item=>item.application_id===app.id&&item.kind===t.kind&&item.status!=='cancelled'
+      &&(item.starts_at||item.due_at)===stamp))throw new Error('该申请已有同类型、同时间的事项。请取消勾选重复项后再保存。')
+   route('/tasks','POST',{...t,application_id:app.id,expected_application_version:app.version})
+  }
+  persist()
+  return {day,count:tasks.length,company:name}
+ }catch(e){data=previous;throw e}
+}

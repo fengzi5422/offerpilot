@@ -4,7 +4,7 @@ import {computed} from 'vue';
 import type {Temporal} from '../types';
 import {proposalForm,type TimeForm} from '../domain';
 const props=defineProps<{fields:TimeForm;kind:string;temporal?:Temporal}>();
-const scheduled=computed(()=>['interview','written_exam'].includes(props.kind));
+const scheduled=computed(()=>['interview','written_exam',...(webTrial?['assessment']:[])].includes(props.kind));
 const zones=computed(()=>[...new Set([props.fields.timezone,'Asia/Shanghai','Asia/Tokyo','UTC','Europe/London','America/New_York'])]);
 const names:Record<string,string>={message_date:'邮件发送时间',internal_date:'邮箱收件时间'};
 function choose(c:Record<string,unknown>){Object.assign(props.fields,proposalForm(props.temporal!,c),{reference_kind:c.reference_kind,reference_at:c.reference_at});}

@@ -1,9 +1,9 @@
 import {beforeEach,it,expect} from 'vitest'
-import {request,record,reset,snapshot,zone} from './store'
+import {openDemo,request,record,reset,snapshot,zone} from './store'
 import {temporalFromForm} from '../src/domain'
 import {exportCalendar} from './ics'
 
-beforeEach(reset)
+beforeEach(()=>{reset();openDemo()})
 const schedule=(title:string)=>request('/tasks','POST',{title,kind:'custom',priority:2,
  temporal:temporalFromForm('2026-12-23','10:00','custom',zone)})
 it('a past optional session is never treated as attendance or a scheduled task',async()=>{
