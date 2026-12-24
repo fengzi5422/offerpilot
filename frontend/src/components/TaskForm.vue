@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const webTrial = import.meta.env.MODE === 'trial'
 import {reactive,ref} from 'vue';
 import type {Task,Temporal} from '../types';
 import {formFromTemporal,endFromTemporal,reviewTemporal,kindNames,displayTime,changedFields,statusNames} from '../domain';
@@ -7,15 +8,17 @@ import MailSource from './MailSource.vue';
 import EventTimeFields from './EventTimeFields.vue';
 import PreparationChecklist from './PreparationChecklist.vue';
 import ApplicationLink from './ApplicationLink.vue';
-const props=defineProps<{task?:Task}>();
+import type {Opportunity,followDraft} from '../workspace';
+import {shiftDate,dayKey} from '../calendar';
+const props=defineProps<{task?:Task;draft?:Partial<ReturnType<typeof followDraft>>;applications?:Opportunity[]}>();
 const emit=defineEmits<{saved:[];cancel:[]}>();
 const original:Temporal=props.task?.temporal??{kind:'unknown',raw_text:'',timezone:formFromTemporal().timezone,timezone_source:'user_confirmed',precision:'unknown',needs_confirmation:true};
 const end=endFromTemporal(original);
 const initial={title:props.task?.title??'',kind:props.task?.kind??'custom',priority:props.task?.priority??2,notes:props.task?.notes??'',location:props.task?.event_details?.location??'',meeting_url:props.task?.event_details?.meeting_url??'',...formFromTemporal(original),endDate:end.date,endTime:end.time};
-const fields=reactive({...initial}),error=ref(''),busy=ref(false);
+const fields=reactive({...initial,application_id:'',...props.draft}),error=ref(''),busy=ref(false);
 const parentVersion=ref(props.task?.version??1),preparationBusy=ref(false),linkBusy=ref(false),stale=ref(false);
 function preparationStale(){stale.value=true;error.value='事件已更新，请关闭并重新打开，核对最新信息。';}
-async function save(){if(preparationBusy.value||linkBusy.value||stale.value)return;busy.value=true;error.value='';try{
+async function save(){if(busy.value||preparationBusy.value||linkBusy.value||stale.value)return;busy.value=true;error.value='';try{
  const basic={title:fields.title.trim(),kind:fields.kind,priority:Number(fields.priority),notes:fields.notes};
  if(!basic.title)throw new Error('请填写事件名称');
  const changes:Record<string,unknown>=props.task?changedFields({title:initial.title,kind:initial.kind,priority:initial.priority,notes:initial.notes},basic):basic;
@@ -25,11 +28,18 @@ async function save(){if(preparationBusy.value||linkBusy.value||stale.value)retu
  if(!props.task||timeChanged){
   const temporal=reviewTemporal(original,fields,fields.kind);
   if(!props.task)temporal.raw_text=fields.date+(fields.time?' '+fields.time:'');
-  if(props.task&&!confirm(`原时间：${displayTime(props.task.starts_at??props.task.due_at)}\n新时间：${fields.date||'未确定'} ${fields.time||'具体时刻待确认'}\n保存后旧提醒将失效并按新时间安排。是否继续？`))return;
+  if(props.task&&!confirm(`原时间：${displayTime(props.task.starts_at??props.task.due_at)}\n新时间：${fields.date||'未确定'} ${fields.time||'具体时刻待确认'}\n${webTrial?'':'保存后旧提醒将失效并按新时间安排。'}是否继续？`))return;
   changes.temporal=temporal;
  }
  if(props.task)await request(`/tasks/${props.task.id}`,'PATCH',{expected_version:parentVersion.value,changes});
- else await request('/tasks','POST',changes);
+ else {
+   if(fields.application_id){
+     const target=props.applications?.find(item=>item.id===fields.application_id)
+     if(!target)throw new Error('请重新选择关联申请')
+     Object.assign(changes,{application_id:target.id,expected_application_version:target.version})
+   }
+   await request('/tasks','POST',changes)
+ }
  emit('saved');
 }catch(e){error.value=errorText(e);}finally{busy.value=false;}}
 async function start(){if(!props.task||preparationBusy.value||linkBusy.value||stale.value)return;busy.value=true;try{await request(`/tasks/${props.task.id}`,'PATCH',{expected_version:parentVersion.value,changes:{status:'in_progress'}});emit('saved');}catch(e){error.value=errorText(e);}finally{busy.value=false;}}
@@ -38,6 +48,13 @@ async function snooze(r:any){busy.value=true;try{await request(`/reminders/${r.i
 <template><form @submit.prevent="save"><div class="form-body">
 <label>事件名称<input v-model="fields.title" placeholder="例如：示例科技技术面试" maxlength="200" required autofocus/></label>
 <div class="form-row"><label>事项类型<select v-model="fields.kind"><option v-for="(label,key) in kindNames" :key="key" :value="key">{{label}}</option></select></label><label>优先级<select v-model="fields.priority"><option :value="1">高优先级</option><option :value="2">普通优先级</option><option :value="3">低优先级</option></select></label></div>
+<label v-if="!task&&applications?.length">关联申请
+ <select v-model="fields.application_id"><option value="">暂不关联</option>
+ <option v-for="a in applications" :key="a.id" :value="a.id">{{a.company}} · {{a.position||'未填岗位'}}</option></select></label>
+<div v-if="!task" class="quick-dates">
+ <button v-for="n in [0,1,3,7]" :key="n" type="button" class="button" @click="fields.date=shiftDate(dayKey(new Date(),fields.timezone),n)">{{n===0?'今天':n===1?'明天':n+' 天后'}}</button>
+</div>
+<p v-if="draft?.application_id" class="field-help">默认明天 10:00，可调整。保存后仅创建本地待办，不会发送邮件。</p>
 <EventTimeFields :fields="fields" :kind="fields.kind"/>
 <label>地点<input v-model="fields.location" maxlength="1000" placeholder="例如：上海市示例路 100 号，或线上"/></label>
 <label>会议链接<input v-model="fields.meeting_url" type="url" maxlength="4096" placeholder="https://…"/></label>

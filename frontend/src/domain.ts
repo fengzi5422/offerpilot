@@ -16,7 +16,7 @@ export function temporalFromForm(date:string,time:string,kind:string,zone:string
  // A repeated DST wall time requires an explicit offset; this form deliberately refuses to guess.
  if([-3600000,3600000].some(delta=>localParts(new Date(instant+delta),zone)===desired))throw new Error('该时刻处于夏令时重叠区间，请改用 UTC 时间确认');
  const t:Temporal={...base,kind:'absolute',precision:'minute',needs_confirmation:false};
- if(['interview','written_exam'].includes(kind))t.starts_at=new Date(instant).toISOString();else t.due_at=new Date(instant).toISOString();return t;
+ if(['interview','written_exam',...(import.meta.env.MODE==='trial'?['assessment']:[])].includes(kind))t.starts_at=new Date(instant).toISOString();else t.due_at=new Date(instant).toISOString();return t;
 }
 export interface TimeForm {date:string;time:string;timezone:string;endDate?:string;endTime?:string;reference_kind?:string;reference_at?:string}
 export function proposalForm(t:Temporal,candidate:Record<string,unknown>):TimeForm{
@@ -28,7 +28,7 @@ export function formFromTemporal(t?:Temporal):TimeForm{const zone=t?.timezone??d
 export function endFromTemporal(t?:Temporal){return t?.ends_at?proposalForm(t,{starts_at:t.ends_at}):{date:'',time:'',timezone:t?.timezone??displayZone};}
 export function reviewTemporal(original:Temporal,form:TimeForm,kind:string):Temporal{
  const initial=formFromTemporal(original);
- const scheduled=['interview','written_exam'].includes(kind);
+ const scheduled=['interview','written_exam',...(import.meta.env.MODE==='trial'?['assessment']:[])].includes(kind);
  const compatible=scheduled?!original.due_at:!original.starts_at&&!original.ends_at;
  const end=endFromTemporal(original),endUnchanged=(form.endDate??end.date)===end.date&&(form.endTime??end.time)===end.time;
  if(compatible&&form.date===initial.date&&form.time===initial.time&&form.timezone===initial.timezone&&endUnchanged&&(original.starts_at||original.due_at||original.local_date)){
@@ -54,4 +54,16 @@ export function taskGroup(task:{status:string;due_at?:string|null;starts_at?:str
  const today=localParts(now,displayZone).slice(0,10);
  if(!value){if(!task.due_date)return 'undated';return task.due_date<today?'overdue':task.due_date===today?'today':'upcoming';}
  const day=localParts(new Date(value),displayZone).slice(0,10);if(new Date(value)<now)return 'overdue';if(day===today)return 'today';return 'upcoming';
+}
+
+// Preparation reminders are entered and displayed in the same profile timezone.
+export function reminderInput(stamp:string|null,zone=displayZone){
+ return stamp?localParts(new Date(stamp),zone):''
+}
+export function reminderInstant(value:string,zone=displayZone,now=Date.now()){
+ if(!value)return null
+ const [date,time]=value.split('T')
+ const stamp=temporalFromForm(date,time,'custom',zone).due_at
+ if(!stamp||Date.parse(stamp)<=now)throw new Error('请选择未来的准备提醒时刻')
+ return stamp
 }

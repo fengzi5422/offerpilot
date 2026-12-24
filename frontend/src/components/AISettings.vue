@@ -17,6 +17,13 @@ const runtimeMessage=computed(()=>aiRuntimeMessage(saved.value?.runtime?.last_er
 const canTest=computed(()=>!!saved.value?.enabled&&!unsaved.value&&!busy.value);
 watch(()=>[draft.value.baseUrl,draft.value.model],()=>{draft.value.consent=false;});
 
+function senseNova(){
+ draft.value.baseUrl='https://token.sensenova.cn/v1'
+ draft.value.model='sensenova-6.8-flash-lite'
+ draft.value.apiKey=''
+ draft.value.enabled=true
+ draft.value.consent=false
+}
 function apply(value:AISettings){saved.value=value;draft.value=aiSettingsDraft(value);confirmDelete.value=false;}
 async function load(){
  operation.value='load';error.value='';message.value='';
@@ -66,6 +73,7 @@ onMounted(load);
   <p v-if="operation==='load'&&!saved" class="muted ai-loading" role="status">正在读取 AI 设置…</p>
   <form v-if="saved" class="ai-form" @submit.prevent="save()">
    <label class="setting-toggle ai-enable"><span><strong>保存后启用 AI 辅助解析</strong><small>当前{{saved.enabled?'已启用':'已关闭'}}；修改开关后需要保存</small></span><input v-model="draft.enabled" type="checkbox" :disabled="busy"/></label>
+   <div class="button-row wrap"><button type="button" class="button sense-preset" :disabled="busy" @click="senseNova">填入 SenseNova 配置</button><small>也可手动填写兼容 OpenAI 的服务，切换服务地址需重新输入密钥。</small></div>
    <label>服务地址<input v-model="draft.baseUrl" type="url" placeholder="https://服务商地址/v1" :disabled="busy" maxlength="4096" autocomplete="off" :required="draft.enabled" aria-describedby="ai-endpoint-help"/></label>
    <p id="ai-endpoint-help" class="field-help">填写 OpenAI 兼容 API 的基础地址，通常以 /v1 结尾，不要包含 /chat/completions、密钥或查询参数。本机模型可用 http://localhost:端口/v1。</p>
    <label>模型名称<input v-model="draft.model" type="text" placeholder="填写服务商提供的模型名称" :disabled="busy" maxlength="200" autocomplete="off" :required="draft.enabled"/></label>

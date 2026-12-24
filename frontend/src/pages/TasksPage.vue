@@ -1,14 +1,195 @@
 <script setup lang="ts">
-import {computed,onMounted,onUnmounted,ref} from 'vue';import {request,requestPage,errorText} from '../api';import type {Task} from '../types';import {kindNames,statusNames,displayTime,taskGroup} from '../domain';import Icon from '../components/Icon.vue';import Modal from '../components/Modal.vue';import TaskForm from '../components/TaskForm.vue';
-const tasks=ref<Task[]>([]),filter=ref('active'),loading=ref(true),error=ref(''),editor=ref(false),selected=ref<Task>(),busy=ref('');const today=new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',weekday:'long'}).format(new Date());
-const cursor=ref<string|null>();async function load(more=false){loading.value=true;try{const result=await requestPage<Task>('/tasks?limit=200'+(more&&cursor.value?'&cursor='+encodeURIComponent(cursor.value):''));tasks.value=more?[...tasks.value,...result.data]:result.data;cursor.value=result.next_cursor;error.value='';}catch(e){error.value=errorText(e);}finally{loading.value=false;}}
-const active=computed(()=>tasks.value.filter(t=>!['done','cancelled'].includes(t.status))),todayCount=computed(()=>active.value.filter(t=>taskGroup(t)==='today').length),overdue=computed(()=>active.value.filter(t=>taskGroup(t)==='overdue').length);
-const groups=computed(()=>{const definitions=filter.value==='done'?[['done','已经完成的努力']]:filter.value==='today'?[['overdue','需要留意'],['today','今天']]:[['overdue','需要留意'],['today','今天'],['upcoming','接下来'],['undated','时间待确定']];return definitions.map(([key,label])=>({key,label,items:tasks.value.filter(t=>taskGroup(t)===key)})).filter(g=>g.items.length);});
-async function edit(task?:Task){try{selected.value=task?await request(`/tasks/${task.id}`):undefined;editor.value=true;}catch(e){error.value=errorText(e);}}
-async function action(task:Task,name:string){busy.value=task.id;try{await request(`/tasks/${task.id}/${name}`,'POST',{expected_version:task.version});await load();}catch(e){error.value=errorText(e);}finally{busy.value='';}}
-async function saved(){editor.value=false;await load();}
-let refreshTimer:ReturnType<typeof setInterval>;
-onMounted(()=>{load();refreshTimer=setInterval(()=>{if(!document.hidden&&!editor.value&&!busy.value&&!cursor.value&&!loading.value&&tasks.value.length<=200)load();},30000);});
-onUnmounted(()=>clearInterval(refreshTimer));
+const webTrial=import.meta.env.MODE==='trial'
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {request,errorText} from '../api'
+import type {Task} from '../types'
+import {kindNames,displayTime,setDisplayTimezone} from '../domain'
+import {active,plan,labels,stageNames,followDraft,type Snapshot,type Brief,type Opportunity,type Bucket} from '../workspace'
+import Icon from '../components/Icon.vue'
+import Modal from '../components/Modal.vue'
+import TaskForm from '../components/TaskForm.vue'
+
+const emit=defineEmits<{navigate:[name:string]}>()
+const data=ref<Snapshot>(),error=ref(''),loading=ref(false),busy=ref(''),editor=ref(false)
+const selected=ref<Task>(),draft=ref<ReturnType<typeof followDraft>>(),undo=ref<Task>()
+const query=ref(''),kind=ref(''),filter=ref('active'),date=ref(''),limit=ref(40),now=ref(new Date())
+const showAll=ref(false),search=ref<HTMLInputElement>(),notice=ref('')
+const model=computed(()=>plan(data.value??{tasks:[],applications:[],as_of:'',timezone:'Asia/Shanghai',review_count:0},now.value))
+const zone=computed(()=>data.value?.timezone||'Asia/Shanghai')
+const heading=computed(()=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',weekday:'long',timeZone:zone.value}).format(now.value))
+const working=computed(()=>model.value.rows.filter(r=>active(r.task)))
+const late=computed(()=>working.value.filter(r=>r.group==='overdue'||r.group==='check').length)
+const peak=computed(()=>Math.max(1,...model.value.days.map(d=>d.count)))
+const openApps=computed(()=>data.value?.applications.filter(a=>a.stage!=='closed')||[])
+const tabs=[['active','全部待办'],['today','今天'],['late','待核对'],['priority','高优先级'],['conflict','时间冲突'],['done','已完成'],['cancelled','已取消']]
+const actionGroups:Bucket[]=['live','today','overdue','check','upcoming','undated','done','cancelled']
+const visible=computed(()=>{
+  const words=query.value.toLowerCase().trim().split(/\s+/)
+  return model.value.rows.filter(row=>{
+    if(kind.value && row.task.kind!==kind.value || !words.every(w=>row.text.includes(w)))return false
+    if(!active(row.task))return row.group===filter.value
+    if(date.value)return row.day===date.value
+    switch(filter.value){
+      case 'active':return true
+      case 'today':return row.day===model.value.today
+      case 'late':return ['overdue','check'].includes(row.group)
+      case 'uncertain':return !row.task.confirmed
+      case 'priority':return row.task.priority===1
+      case 'conflict':return !!row.overlap
+      default:return false
+    }
+  }).sort((a,b)=>actionGroups.indexOf(a.group)-actionGroups.indexOf(b.group))
+})
+const groups=computed(()=>actionGroups.map(key=>({key,items:visible.value.slice(0,limit.value).filter(r=>r.group===key)})).filter(g=>g.items.length))
+watch([query,kind,date,filter],()=>limit.value=40)
+function change(value:string,day=''){filter.value=value;date.value=day}
+function reset(){query.value='';kind.value='';change('active')}
+function jump(day:string){reset();change('date',day)}
+function clock(stamp:string){return new Intl.DateTimeFormat('zh-CN',{timeZone:zone.value,hourCycle:'h23',hour:'2-digit',minute:'2-digit'}).format(new Date(stamp))}
+function dayLabel(day:string){return '日一二三四五六'[new Date(day+'T12:00:00Z').getUTCDay()]}
+let generation=0
+async function load(){
+ const current=++generation
+ loading.value=true
+ try{
+   const result=await request<Snapshot>('/workspace')
+   if(current!==generation)return
+   setDisplayTimezone(result.timezone)
+   data.value=result;now.value=new Date();error.value=''
+ }catch(e){if(current===generation)error.value=errorText(e)}
+ finally{if(current===generation)loading.value=false}
+}
+async function edit(task?:Brief,app?:Opportunity){
+ if(busy.value||editor.value)return
+ busy.value=task?.id||'new'
+ try{
+   selected.value=task?await request<Task>('/tasks/'+task.id):undefined
+   draft.value=app?followDraft(app,model.value.today):undefined
+   editor.value=true
+ }catch(e){error.value=errorText(e)}finally{busy.value=''}
+}
+async function close(saved=false){
+ editor.value=false
+ if(saved){notice.value=draft.value?'已安排跟进，已关联申请':'待办已保存';undo.value=undefined;reset()}
+ await load()
+}
+async function action(task:Pick<Task,'id'|'title'|'version'>,name:string){
+ if(busy.value)return
+ if(name==='cancel'&&!confirm('取消「'+task.title+'」'+(webTrial?'':'并停止相关提醒')+'？可以在已取消中重新打开。'))return
+ busy.value=task.id;notice.value='';undo.value=undefined
+ try{
+   const updated=await request<Task>('/tasks/'+task.id+'/'+name,'POST',{expected_version:task.version})
+   if(name!=='reopen')undo.value=updated
+   notice.value=({complete:'已完成',cancel:'已取消',reopen:'已重新打开'} as Record<string,string>)[name]+' · '+task.title
+   await load()
+ }catch(e){await load();error.value=errorText(e)}finally{busy.value=''}
+}
+function refresh(){if(!document.hidden&&!editor.value&&!busy.value&&!loading.value)load()}
+function shortcuts(e:KeyboardEvent){
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('[role=dialog]')&&
+    !(e.target as Element)?.closest('input,select,textarea,[contenteditable]')){
+   e.preventDefault();search.value?.focus()
+ }
+}
+let timer:ReturnType<typeof setInterval>
+onMounted(()=>{load();timer=setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);document.addEventListener('keydown',shortcuts)})
+onUnmounted(()=>{generation++;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);document.removeEventListener('keydown',shortcuts)})
 </script>
-<template><section class="page"><div class="page-eyebrow"><span class="tiny-line"/>{{today}}</div><div class="page-heading"><div><h1>把下一步，安排好</h1><p>从一封通知，到一件完成的小事。</p></div><button class="button primary" @click="edit()"><Icon name="plus" :size="18"/>添加待办</button></div><div class="overview"><div class="overview-intro"><span class="overline">YOUR NEXT STEP</span><h3>重要的事，放在心上。<br>具体的时间，交给这里。</h3><span class="overview-caption"><Icon name="clock" :size="15"/>电脑运行时，为你按时提醒</span></div><div class="stat"><span>今日待办</span><strong>{{todayCount.toString().padStart(2,'0')}}</strong><small>一步一步，从容完成</small></div><div class="stat"><span>进行中的事项</span><strong>{{active.length.toString().padStart(2,'0')}}</strong><small><span v-if="overdue" class="text-orange">{{overdue}} 项需要留意</span><span v-else>你的下一站，正在靠近</span></small></div><span class="overview-decoration">↗</span></div><div class="section-toolbar"><div class="tabs"><button :class="{selected:filter==='active'}" @click="filter='active'">全部待办 <span>{{active.length}}</span></button><button :class="{selected:filter==='today'}" @click="filter='today'">今天</button><button :class="{selected:filter==='done'}" @click="filter='done'">已完成</button></div><button class="text-button" @click="load()">刷新列表</button></div><p v-if="error" class="error-box" role="alert">{{error}}</p><div v-if="loading" class="loading-block"><span class="spinner"/>正在整理你的待办…</div><div v-else-if="!groups.length" class="empty-state"><div class="empty-icon"><Icon name="leaf" :size="36"/></div><h3>{{filter==='done'?'每一次完成，都值得记录':'给下一步留个位置'}}</h3><p>{{filter==='done'?'完成的事项会保存在这里。':'添加一件待办，或者从收件识别中导入招聘邮件。'}}</p><button v-if="filter!=='done'" class="button" @click="edit()"><Icon name="plus" :size="17"/>创建第一件待办</button></div><div v-for="group in groups" :key="group.key" class="task-group"><h3 class="group-label">{{group.label}} <span>{{group.items.length}}</span><span v-if="group.key==='overdue'" class="group-caption">截止已过，请核对是否需要处理</span></h3><article v-for="task in group.items" :key="task.id" class="task-row" :class="{terminal:['done','cancelled'].includes(task.status)}"><button class="task-checkbox" :class="{checked:task.status==='done'}" :aria-label="task.status==='done'?'重新打开 '+task.title:'完成 '+task.title" :disabled="busy===task.id" @click="action(task,['done','cancelled'].includes(task.status)?'reopen':'complete')"><Icon v-if="task.status==='done'" name="check" :size="14"/></button><button class="task-main" @click="edit(task)"><h4>{{task.title}}<span v-if="task.priority===1" class="priority-dot" title="高优先级"/></h4><div class="task-meta"><span class="tag">{{kindNames[task.kind]??task.kind}}</span><span v-if="task.event_details?.location">{{task.event_details.location}}</span><span v-if="task.status==='in_progress'">进行中</span><span v-if="task.temporal?.needs_confirmation" class="text-orange">时间待确认</span><span v-else-if="task.next_reminder_at">已安排提醒</span><span v-else>本地待办</span></div></button><div class="task-date" :class="{'text-orange':group.key==='overdue'}"><span>{{task.due_date??displayTime(task.starts_at??task.due_at)}}</span><small>{{task.due_date?'具体时刻待确认':statusNames[task.status]??task.status}}</small></div><button v-if="!['done','cancelled'].includes(task.status)" class="text-button cancel-task" :disabled="busy===task.id" @click="action(task,'cancel')">取消事项</button><button class="icon-button" aria-label="编辑待办" @click="edit(task)"><Icon name="chevron" :size="18"/></button></article></div><div v-if="cursor" class="button-row"><button class="button" :disabled="loading" @click="load(true)">加载更多待办</button></div><div class="quiet-tip"><Icon name="leaf" :size="17"/><span>不必一次完成所有事，先把眼前这一件做好。</span></div></section><Modal v-if="editor" :title="selected?'编辑待办':'添加一件待办'" @close="editor=false"><TaskForm :task="selected" @saved="saved" @cancel="editor=false"/></Modal></template>
+<template>
+<section class="page workspace">
+  <div class="page-heading">
+    <div><div class="page-eyebrow"><span class="tiny-line"/>{{heading}} · {{zone}}</div><h1>今日待办</h1></div>
+    <div class="desk-actions">
+      <button class="button" @click="emit('navigate','inbox')"><Icon name="mail" :size="17"/>收件识别</button>
+      <button class="button primary" @click="edit()"><Icon name="plus" :size="18"/>添加待办</button>
+    </div>
+  </div>
+  <div v-if="error" class="error-box" role="alert">{{error}} {{data?'当前保留上次读取的内容。':''}} <button class="button" @click="load">重试</button></div>
+  <p v-if="loading&&!data" class="loading-block"><span class="spinner"/>正在整理日程…</p>
+  <template v-if="data">
+    <div class="pulse">
+      <div class="totals">
+        <div class="desk-kicker">求职概览 <span> / </span> {{model.today.slice(0,7).replace('-',' . ')}}</div>
+        <div class="numbers">
+          <button @click="reset();change('today')"><strong>{{model.days[0].count}}</strong>今日安排</button>
+          <button @click="reset();change('late')"><strong :class="{warm:late}">{{late}}</strong>待核对</button>
+          <button @click="emit('navigate','review')"><strong :class="{warm:data.review_count}">{{data.review_count}}</strong>待确认邮件</button>
+          <button @click="emit('navigate','applications')"><strong>{{openApps.length}}</strong>开放申请</button>
+        </div>
+      </div>
+      <div class="strip">
+        <div class="rail-head"><b>未来七天</b><button @click="emit('navigate','calendar')">查看日历 <Icon name="arrow" :size="14"/></button></div>
+        <div class="days"><button v-for="(d,i) in model.days" :key="d.date" :aria-pressed="date===d.date" :aria-label="d.date+'，'+d.count+' 项'" @click="date===d.date?reset():jump(d.date)">
+          <span>{{i===0?'今天':'周'+dayLabel(d.date)}}</span><b>{{d.date.slice(-2)}}</b>
+          <span class="bar"><em :style="{height:(d.count/peak*100)+'%'}"/></span><small>{{d.count}}项</small>
+        </button></div>
+      </div>
+    </div>
+    <div class="desk-grid">
+      <section class="agenda">
+        <div class="desk-tools">
+          <label class="search-field"><Icon name="search" :size="18"/><input ref="search" v-model="query" type="search" aria-label="搜索待办" placeholder="搜索事项、公司、岗位或地点"/><kbd>/</kbd></label>
+          <select v-model="kind" aria-label="事项类型"><option value="">全部类型</option><option v-for="(label,id) in kindNames" :key="id" :value="id">{{label}}</option></select>
+          <button class="icon-button" title="刷新列表" aria-label="刷新列表" :disabled="loading" @click="load"><Icon name="refresh" :size="17"/></button>
+        </div>
+        <div class="desk-tabs">
+          <button v-for="[key,label] in tabs" :key="key" :aria-pressed="filter===key" @click="change(key)">{{label}}<span v-if="key==='conflict'&&model.overlaps.size"> · {{model.overlaps.size}}</span></button>
+        </div>
+        <div v-if="date||kind||query||filter==='uncertain'" class="result-note">{{filter==='uncertain'?'尚未确认时刻':date}} 匹配 {{visible.length}} 项 <button class="text-button" @click="reset">清除筛选 ×</button></div>
+        <div v-if="notice" role="status" class="notice-line"><span>{{notice}}</span><button v-if="undo" class="text-button" @click="action(undo,'reopen')">重新打开</button><button aria-label="关闭提示" class="icon-button" @click="notice=''">×</button></div>
+        <div v-if="!visible.length" class="empty-block">
+          <Icon :name="data.tasks.length?'search':'calendar'" :size="30"/>
+          <h3>{{data.tasks.length?'当前条件下没有事项':'从第一份申请开始'}}</h3>
+          <p>{{data.tasks.length?'可以选择其他日期，或返回全部待办。':webTrial?'打开收件识别核对邀请，或添加一条待办。':'先添加面试和截止日期。也可以导入 .eml 邮件，不必绑定邮箱。'}}</p>
+          <button v-if="data.tasks.length" class="button" @click="reset">查看全部待办</button>
+          <button v-else class="button" @click="emit('navigate','applications')">去申请看板</button>
+        </div>
+        <div v-for="group in groups" :key="group.key" class="task-group">
+          <h3 class="group-label" :class="group.key">{{labels[group.key]}} <span>{{group.items.length}}</span></h3>
+          <article v-for="{task:t,app,day,overlap} in group.items" :key="t.id" class="task-row" :class="{terminal:!active(t)}">
+            <button class="task-checkbox" :class="{checked:t.status==='done'}" :aria-label="(active(t)?'完成 ':'重新打开 ')+t.title" :disabled="!!busy" @click="action(t,active(t)?'complete':'reopen')">
+              <Icon v-if="!active(t)" :name="t.status==='done'?'check':'refresh'" :size="14"/>
+            </button>
+            <button class="task-main" @click="edit(t)">
+              <h4>{{t.title}} <span v-if="t.priority===1" class="priority-dot" title="高优先级"/></h4>
+              <span class="task-meta"><span class="tag">{{kindNames[t.kind]}}</span><span v-if="app">{{app.company}} · {{app.position||stageNames[app.stage]}}</span><span v-if="t.location">{{t.location}}</span><span v-if="t.status==='in_progress'">进行中</span></span>
+              <span v-if="overlap" class="desk-warning">{{overlap.possible?'可能与':'同时段还有'}}「{{overlap.title}}」{{overlap.possible?'冲突':''}}</span>
+              <span v-if="t.preparation_total" class="preparation-meter"><progress :value="t.preparation_done" :max="t.preparation_total"/>准备 {{t.preparation_done}} / {{t.preparation_total}}</span>
+            </button>
+            <button class="when" :class="{late:group.key==='overdue'}" @click="edit(t)">
+              <b v-if="day&&day!==model.today">{{day.slice(0,4)===model.today.slice(0,4)?day.slice(5):day}}</b>
+              <b v-if="t.starts_at||t.due_at" :title="displayTime(t.starts_at||t.due_at)">{{clock((t.starts_at||t.due_at)!)}}</b>
+              <small>{{!active(t)?labels[group.key]:!t.confirmed?'时间待确认':t.next_reminder_at?'已安排提醒':t.starts_at?'开始时间':'截止时间'}}</small>
+            </button>
+            <button v-if="active(t)" class="icon-button cancel-task" :aria-label="'取消事项 '+t.title" title="取消事项" :disabled="!!busy" @click="action(t,'cancel')"><Icon name="close" :size="16"/></button>
+            <button v-else class="text-button" @click="action(t,'reopen')">恢复</button>
+          </article>
+        </div>
+        <button v-if="visible.length>limit" class="button" @click="limit+=40">加载更多待办 · 还有 {{visible.length-limit}} 项</button>
+      </section>
+      <aside class="rail">
+        <section class="desk-card">
+          <div class="rail-head"><h2>待跟进申请</h2><span>{{model.follow.length}}</span></div>
+          <p>尚未安排下一步的开放岗位</p>
+          <div v-for="a in model.follow.slice(0,showAll?undefined:4)" :key="a.id" class="follow-item">
+            <div><b>{{a.company}}</b><small>{{a.position||'未填岗位'}} · {{stageNames[a.stage]}}</small><small>{{displayTime(a.updated_at).split(' ')[0]}} 更新</small></div>
+            <button class="button" @click="edit(undefined,a)">安排</button>
+          </div>
+          <p v-if="!model.follow.length" class="desk-clear">{{openApps.length?'每份开放申请都有关联待办。':'去看板记录公司和岗位，方便跟进。'}}</p>
+          <button v-if="model.follow.length>4" class="text-button" @click="showAll=!showAll">{{showAll?'收起':'展开全部'}}</button>
+          <button class="rail-link" @click="emit('navigate','applications')">管理申请 <Icon name="arrow" :size="16"/></button>
+        </section>
+        <section class="desk-card">
+          <div class="rail-head"><h2>日程检查</h2><Icon name="clock" :size="18"/></div>
+          <button class="rail-link" @click="reset();change('conflict')">涉及时间冲突 <b>{{model.overlaps.size}} 项</b></button>
+          <button class="rail-link" @click="reset();change('uncertain')">尚未确认时刻 <b>{{working.filter(r=>!r.task.confirmed).length}} 项</b></button>
+          <p>{{webTrial?'确认具体时间后可导出日历。':'只有确认具体时刻后才安排提醒。'}}上次读取 {{clock(data.as_of)}}</p>
+        </section>
+      </aside>
+    </div>
+  </template>
+</section>
+<Modal v-if="editor" :title="selected?'编辑待办':draft?'安排跟进':'添加一件待办'" @close="close()">
+  <TaskForm :task="selected" :draft="draft" :applications="openApps" @saved="close(true)" @cancel="close()"/>
+</Modal>
+</template>

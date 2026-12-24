@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.domain import AppError, iso, millis, validated
 from app.persistence import Application, Audit, Task, audit, check_version, get_record
-from app.tasks import TaskService
+from app.tasks import TaskService, next_reminders
 
 
 class ApplicationInput(BaseModel):
@@ -35,22 +35,38 @@ class ApplicationService:
                   "created_at": iso(record.created_at), "updated_at": iso(record.updated_at)}
         if session is not None:
             session.flush()
-            serializer = TaskService(self.db, self.clock, None)
-            result["tasks"] = [serializer.serialize(task, session) for task in session.scalars(
-                select(Task).where(Task.application_id == record.id).order_by(Task.created_at, Task.id))]
-            result["history"] = [{"id": event.id, "action": event.action,
-                                  "at": event.detail.get("at", iso(event.created_at)),
-                                  "actor": event.detail.get("actor", "system"), **event.detail}
-                                 for event in session.scalars(select(Audit).where(
-                                     Audit.entity_type == Application.__tablename__, Audit.entity_id == record.id)
-                                     .order_by(Audit.created_at, Audit.id))]
-            result["history"].sort(key=lambda entry: (entry.get("application_version", 1), entry["at"], entry["id"]))
+            self._hydrate(session, [result], record.id)
         return result
+
+    def _hydrate(self, session, rows, application_id=None):
+        if not rows:
+            return
+        by_id = {row["id"]: row for row in rows}
+        for row in rows:
+            row.update(tasks=[], history=[])
+        tasks = select(Task).where(Task.application_id.is_not(None))
+        events = select(Audit).where(Audit.entity_type == Application.__tablename__)
+        if application_id:
+            tasks = tasks.where(Task.application_id == application_id)
+            events = events.where(Audit.entity_id == application_id)
+        serializer = TaskService(self.db, self.clock, None)
+        alarms = next_reminders(session)
+        for task in session.scalars(tasks.order_by(Task.created_at, Task.id)):
+            by_id[task.application_id]["tasks"].append(serializer.serialize(task, session, alarms))
+        for event in session.scalars(events):
+            if event.entity_id in by_id:
+                by_id[event.entity_id]["history"].append({
+                    "id": event.id, "action": event.action, "at": event.detail.get("at", iso(event.created_at)),
+                    "actor": event.detail.get("actor", "system"), **event.detail})
+        for row in rows:
+            row["history"].sort(key=lambda e: (e.get("application_version", 1), e["at"], e["id"]))
 
     def list(self):
         with self.db.read() as session:
-            return [self.serialize(record, session) for record in session.scalars(
+            rows = [self.serialize(record) for record in session.scalars(
                 select(Application).order_by(Application.created_at, Application.id))]
+            self._hydrate(session, rows)
+            return rows
 
     def get(self, application_id):
         with self.db.read() as session:

@@ -2,7 +2,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.domain import AppError, TaskInput, iso, millis, validated
 from app.persistence import Application, Preparation, Reminder, Setting, Task, audit, check_version, get_record
@@ -110,6 +110,14 @@ class SettingsService:
                 raise
 
 
+def next_reminders(session):
+    return dict(session.execute(
+        select(Reminder.task_id, func.min(Reminder.fire_at))
+        .where(Reminder.state.in_(["pending", "retry_wait", "claimed"]))
+        .group_by(Reminder.task_id)
+    ).all())
+
+
 class TaskService:
     def __init__(self, db, clock, settings):
         self.db, self.clock, self.settings = db, clock, settings
@@ -130,9 +138,10 @@ class TaskService:
         parent.updated_at = millis(self.clock())
         audit(session, item, 'preparation.task_synced')
 
-    def serialize(self, task, session):
-        next_reminder = session.scalar(select(Reminder).where(Reminder.task_id == task.id,
-            Reminder.state.in_(["pending", "retry_wait", "claimed"])).order_by(Reminder.fire_at))
+    def serialize(self, task, session, alarms=None):
+        fire_at = alarms.get(task.id) if alarms is not None else session.scalar(
+            select(func.min(Reminder.fire_at)).where(Reminder.task_id == task.id,
+                Reminder.state.in_(["pending", "retry_wait", "claimed"])))
         return {"id": task.id, "title": task.title, "kind": task.kind, "status": task.status,
                 "application_id": task.application_id, "event_details": {"location":"","meeting_url":"",**(task.event_details or {})},
                 "priority": task.priority, "version": task.version, "temporal": task.temporal,
@@ -141,7 +150,7 @@ class TaskService:
                 "source": task.source, "manual_fields": task.manual_fields,
                 "created_at": iso(task.created_at), "updated_at": iso(task.updated_at),
                 "schedule_revision": task.schedule_revision,
-                "next_reminder_at": iso(next_reminder.fire_at) if next_reminder else None}
+                "next_reminder_at": iso(fire_at)}
 
     def _apply(self, task, data):
         temporal = data.temporal
@@ -257,7 +266,8 @@ class TaskService:
                     raise AppError("VALIDATION_ERROR", "任务状态无效", 422)
                 if status != "all":
                     query = query.where(Task.status == status)
-            items = [self.serialize(t, session) for t in session.scalars(query)]
+            alarms = next_reminders(session)
+            items = [self.serialize(t, session, alarms) for t in session.scalars(query)]
         profile=self.settings.get()
         items.sort(key=lambda task:(*event_order(task['temporal'],profile['timezone']),task['created_at'],task['id']))
         now = self.clock()
@@ -270,9 +280,11 @@ class TaskService:
                 day = datetime.fromisoformat(anchor).astimezone(zone).date() if anchor else None
                 if not day and task["due_date"]:
                     day = datetime.strptime(task["due_date"], "%Y-%m-%d").date()
-                selected = (view == "today" and day == today or
+                ongoing = (task["starts_at"] and task["ends_at"] and
+                           datetime.fromisoformat(task["starts_at"]) <= now < datetime.fromisoformat(task["ends_at"]))
+                selected = (view == "today" and (day == today or ongoing) or
                             view == "week" and day and today <= day <= today + timedelta(days=7) or
-                            view == "overdue" and day and (datetime.fromisoformat(anchor) < now if anchor else day < today) or
+                            view == "overdue" and not ongoing and day and (datetime.fromisoformat(anchor) < now if anchor else day < today) or
                             view == "upcoming" and day and day >= today)
                 if selected and task["status"] in ("pending", "in_progress"):
                     filtered.append(task)

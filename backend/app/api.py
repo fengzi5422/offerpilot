@@ -14,8 +14,9 @@ from app.data_tools import MAX_BACKUP_BYTES
 from app.domain import AppError, millis
 from app.icalendar import export_calendar
 from app.mail import MAX_EML_BYTES
-from app.persistence import Command, Reminder, get_record
+from app.persistence import Application, Command, Reminder, check_version, get_record
 from app.version import VERSION
+from app.workspace import snapshot
 
 
 def install_routes(app):
@@ -99,6 +100,10 @@ def install_routes(app):
                 background_tasks.add_task(callback)
         return respond(request, {'status': 'stopping'}, 202)
 
+    @app.get("/api/v1/workspace")
+    def workspace(request: Request):
+        return respond(request, snapshot(s, clock()))
+
     @app.get("/api/v1/tasks")
     def list_tasks(request: Request, view: str | None = None, status: str | None = None):
         return page(request, s.tasks.list(view, status))
@@ -120,6 +125,16 @@ def install_routes(app):
     def ai_test(request: Request):
         return respond(request, s.ai.test())
 
+    @app.post('/api/v1/mail-review/extract')
+    def review_extract(request: Request, body: dict):
+        from app.mail_review import recognize
+        return respond(request, recognize(s, body))
+
+    @app.post('/api/v1/mail-review/confirm')
+    def review_confirm(request: Request, body: dict):
+        from app.mail_review import confirm
+        return command(request, body, lambda: confirm(s, body), 201)
+
     @app.post('/api/v1/integrations/webhook/test')
     def webhook_test(request: Request):
         from app.domain import uid
@@ -127,7 +142,20 @@ def install_routes(app):
 
     @app.post("/api/v1/tasks")
     def create_task(request: Request, body: dict):
-        return command(request, body, lambda: s.tasks.create(body), 201)
+        def create():
+            if 'expected_application_version' not in body:
+                return s.tasks.create(body)
+            values = dict(body)
+            version = values.pop('expected_application_version')
+            if not isinstance(values.get('application_id'), str):
+                raise AppError("VALIDATION_ERROR", "请选择关联申请", 422)
+            with db.tx() as session:
+                record = get_record(session, Application, values['application_id'])
+                check_version(record, version)
+                if record.stage == 'closed':
+                    raise AppError("STATE_CONFLICT", "该申请已关闭，请重新选择申请", 409)
+                return s.tasks.create(values, session=session)
+        return command(request, body, create, 201)
 
     @app.get('/api/v1/calendar')
     def calendar(request: Request, start: str, end: str, timezone: str | None = None):
@@ -187,6 +215,15 @@ def install_routes(app):
     @app.get("/api/v1/emails")
     def list_emails(request: Request, state: str | None = None, account_id: str | None = None):
         return page(request, s.mail.list(state, account_id))
+
+    @app.post("/api/v1/emails/search")
+    def search_emails(request: Request, body: dict):
+        # Search terms can contain email addresses. Keep them out of URLs.
+        text, state = body.get("query"), body.get("state")
+        if not isinstance(text, str) or len(text) > 160 or len(text.split()) > 12 or state not in (
+                None, "review_needed", "parse_failed", "parsed", "ignored"):
+            raise AppError("VALIDATION_ERROR", "请使用最多 12 个关键词，共 160 字以内", 422)
+        return page(request, s.mail.list(state=state, search=text))
 
     @app.post("/api/v1/emails/import")
     async def import_eml(request: Request, file: UploadFile = File(...)):

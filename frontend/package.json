@@ -1,14 +1,16 @@
 {
   "name": "offerpilot-ui",
   "private": true,
-  "version": "1.0.0-rc.4",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:trial": "vue-tsc -p tsconfig.trial.json && vite build --mode trial --config vite.trial.ts"
   },
   "dependencies": {
+    "postal-mime": "4.2.2",
     "vue": "^3.5.22"
   },
   "devDependencies": {
@@ -17,5 +19,8 @@
     "vite": "^7.1.0",
     "vitest": "^5.1.0",
     "vue-tsc": "^3.1.0"
+  },
+  "overrides": {
+    "tinyglobby": "0.2.17"
   }
 }
