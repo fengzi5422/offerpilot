@@ -25,6 +25,7 @@ export function buildAIPatch(saved:AISettings,draft:AISettingsDraft,intent:'save
  }
  if(model.length>200||/[\x00-\x1f\x7f]/.test(draft.model))throw new AIFormError('模型名称无效，请填写不超过 200 字且不含换行的名称。');
  if(key.length>4096||/[\x00-\x1f\x7f]/.test(draft.apiKey))throw new AIFormError('密钥无效，请重新粘贴不超过 4096 字且不含换行的 API Key。');
+ if(saved.has_secret&&baseUrl!==saved.base_url&&!key)throw new AIFormError('更换服务地址时，请填写新地址对应的 API Key。')
  if(draft.enabled){
   if(!baseUrl||!model)throw new AIFormError('请先填写服务地址和模型名称，再启用 AI。');
   if(!saved.has_secret&&!key)throw new AIFormError('首次启用需要填写服务商提供的 API 密钥。');

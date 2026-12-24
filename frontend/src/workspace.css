@@ -174,3 +174,5 @@
 @media(max-width:540px){.mail-tools{gap:8px;flex-wrap:wrap}.mail-tools .search-field{flex-basis:100%}.board-toolbar{align-items:flex-end}.desk-tabs{gap:1px}}
 .add-day{width:100%;min-height:33px;color:var(--green);border:1px dashed #b5cdbd;border-radius:7px;background:white;margin-bottom:10px;font-size:12px}
 .add-day:hover{background:var(--cream)}
+
+@media(max-width:650px){.app-shell:not(.web) .sidebar nav{grid-template-columns:repeat(6,minmax(0,1fr))}}

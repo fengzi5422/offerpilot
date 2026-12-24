@@ -4,15 +4,16 @@ export class ApiError extends Error { constructor(public code:string,message:str
 let csrf='';
 const pendingKeys=new Map<string,string>();
 const uploads=new WeakMap<FormData,string>();
-export async function request<T=any>(path:string,method='GET',body?:unknown,key?:string,envelope=false):Promise<T>{
+export async function request<T=any>(path:string,method='GET',body?:unknown,key?:string,envelope=false,signal?:AbortSignal):Promise<T>{
  const headers:Record<string,string>={};
  // A failed upload and a different file must never share a receipt key.
  const upload=body instanceof FormData
- const command=method+path+(upload?'':JSON.stringify(body??null));
+ const sensitive=path.startsWith('/integrations/')||path==='/mail-review/extract'
+ const command=method+path+(upload||sensitive?'':JSON.stringify(body??null));
  if(upload&&!uploads.has(body))uploads.set(body,crypto.randomUUID());
- if(method!=='GET'){headers['X-CSRF-Token']=csrf;if(!upload&&!pendingKeys.has(command))pendingKeys.set(command,key??crypto.randomUUID());headers['Idempotency-Key']=key??(upload?uploads.get(body)!:pendingKeys.get(command)!);}
+ if(method!=='GET'){headers['X-CSRF-Token']=csrf;if(!upload&&!sensitive&&!pendingKeys.has(command))pendingKeys.set(command,key??crypto.randomUUID());headers['Idempotency-Key']=key??(sensitive?crypto.randomUUID():upload?uploads.get(body)!:pendingKeys.get(command)!);}
  if(method!=='GET' && !(body instanceof FormData))headers['Content-Type']='application/json';
- const response=await fetch(`/api/v1${path}`,{method,headers,credentials:'same-origin',body:method==='GET'?undefined:body instanceof FormData?body:JSON.stringify(body??{})});
+ const response=await fetch(`/api/v1${path}`,{method,headers,signal,credentials:'same-origin',body:method==='GET'?undefined:body instanceof FormData?body:JSON.stringify(body??{})});
  const result=await response.json().catch(()=>({}));
  if(response.ok||response.status<500){if(upload)uploads.delete(body);else pendingKeys.delete(command);}
  if(!response.ok)throw new ApiError(result.error?.code??'REQUEST_FAILED',result.error?.message??`请求失败（${response.status}）`,response.status,result.error);

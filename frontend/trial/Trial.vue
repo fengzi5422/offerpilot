@@ -50,14 +50,14 @@ function restart(){
   <nav><button v-for="(label,key) in tabs" :key="key" :aria-label="label" :title="label" :aria-current="page===key?'page':undefined" :class="{active:page===key}" @click="navigate(key)"><Icon :name="key"/>{{label}}</button></nav>
   <div class="sidebar-note"><p>从一封通知开始，<br>安排下一步。</p><span>SenseNova · 人工核对</span></div>
   <a class="sidebar-help" href="../index.html#work/offerpilot/show">返回作品集 <Icon name="arrow" :size="16"/></a>
-  <div class="local-status"><i/>网页版<span>1.1.0-rc.1</span></div>
+  <div class="local-status"><i/>网页版<span>1.2.0</span></div>
  </aside>
  <main>
   <header class="topbar">
    <a class="home" href="../index.html#work/offerpilot/show">‹ 作品集</a>
    <div class="top-actions">
     <button class="text-button" @click="restart"><Icon name="refresh" :size="15"/> 重置体验</button>
-    <a class="button" download href="./OfferPilot-1.1.0-rc.1.zip"><Icon name="download" :size="16"/> 下载 Windows 版</a>
+    <a class="button" download href="./OfferPilot-1.2.0-Windows-x64.exe"><Icon name="download" :size="16"/> 下载 Windows 版</a>
    </div>
   </header>
   <div class="privacy" role="status">{{volatile?'存储不可用，刷新后清空':'日程仅保存在当前标签页'}} · 不发提醒或邮件 · 请勿输入隐私信息</div>

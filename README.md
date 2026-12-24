@@ -2,7 +2,15 @@
 
 本地优先的招聘邮件、求职待办与提醒助手，目标平台 Windows 10/11。
 
-当前开发版本 **1.1.0-rc.1**。从 [体验与回退](docs/quickstart-1.1.md) 开始。新增求职工作台、七天安排、冲突与准备进度、申请下一步、批量邮件核对与按主题和发件人搜索。使用新的独立入口，不覆盖旧档案。经 Linux 和 Chromium 验证，Windows 原生验收仍待进行。
+## Windows 1.2.0
+
+[下载 x64 安装包](https://github.com/fengzi5422/offerpilot/raw/refs/heads/downloads/windows-1.2.0/releases/1.2.0/OfferPilot-1.2.0-Windows-x64.exe) · [安装与配置说明](docs/windows-1.2.md)
+
+打开「邮件提取 → 模型设置」，配置个人 API。粘贴通知或导入 EML、TXT，核对原文、公司、岗位和可选场次，确认后生成本地待办、申请和日程。安装包未签名，下载后请核对 SHA-256。
+
+## 1.1 工作台历史版本
+
+从 [体验与回退](docs/quickstart-1.1.md) 开始。新增求职工作台、七天安排、冲突与准备进度、申请下一步、批量邮件核对与按主题和发件人搜索。使用新的独立入口，不覆盖旧档案。经 Linux 和 Chromium 验证，Windows 原生验收仍待进行。
 
 - [需求和研究](docs/workspace-requirements.md)
 - [设计与性能对比](docs/workspace-design.md)

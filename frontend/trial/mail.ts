@@ -51,7 +51,9 @@ export async function recognize(mail:string,signal:AbortSignal){
  })
  const payload=await response.json().catch(()=>null)
  if(!response.ok||!payload?.result?.events?.length)throw new Error(payload?.detail||'识别服务暂时不可用，请稍后重试。')
- const result:Recognition=payload.result
+ return selectDefaults(payload.result)
+}
+export function selectDefaults(result:Recognition){
  for(const e of result.events)e.selected=!!(e.date&&e.start&&!e.optional&&!past(e))
  return result
 }

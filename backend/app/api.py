@@ -125,6 +125,16 @@ def install_routes(app):
     def ai_test(request: Request):
         return respond(request, s.ai.test())
 
+    @app.post('/api/v1/mail-review/extract')
+    def review_extract(request: Request, body: dict):
+        from app.mail_review import recognize
+        return respond(request, recognize(s, body))
+
+    @app.post('/api/v1/mail-review/confirm')
+    def review_confirm(request: Request, body: dict):
+        from app.mail_review import confirm
+        return command(request, body, lambda: confirm(s, body), 201)
+
     @app.post('/api/v1/integrations/webhook/test')
     def webhook_test(request: Request):
         from app.domain import uid

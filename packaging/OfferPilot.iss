@@ -8,7 +8,7 @@ AppId=OfferPilot.Lite.IsolatedQA
 AppId=OfferPilot.Lite
 #endif
 AppName=OfferPilot Lite
-AppVersion=1.1.0-rc.1
+AppVersion=1.2.0
 DefaultDirName={localappdata}\Programs\OfferPilot
 DefaultGroupName=OfferPilot
 PrivilegesRequired=lowest

@@ -35,7 +35,7 @@ describe('AI configuration consent and credential boundaries',()=>{
   'rejects unsafe or credential-bearing endpoints: %s',baseUrl=>{const saved=configured();expect(()=>buildAIPatch(saved,{...aiSettingsDraft(saved),baseUrl,enabled:true,consent:true})).toThrow('地址');});
  it.each(['https://api.example/v1','http://localhost:11434/v1','http://127.0.0.1:1234/v1'])(
   'accepts HTTPS or explicit local model endpoints: %s',baseUrl=>{
-   const saved=configured(),patch=buildAIPatch(saved,{...aiSettingsDraft(saved),baseUrl:' '+baseUrl+' ',enabled:true,consent:true,model:' model '});
+   const saved=configured(),patch=buildAIPatch(saved,{...aiSettingsDraft(saved),baseUrl:' '+baseUrl+' ',enabled:true,consent:true,apiKey:'new-key',model:' model '});
    expect(patch.changes.base_url).toBe(baseUrl);expect(patch.changes.model).toBe('model');
   });
  it('rejects control characters and model/key length limits',()=>{
@@ -60,3 +60,7 @@ describe('AI status messages',()=>{
   expect(aiRuntimeMessage(raw)).not.toContain(raw);expect(aiRuntimeMessage(null)).toBe('');
  });
 });
+it('does not reuse the old key for a changed model service',()=>{
+ const saved=configured()
+ expect(()=>buildAIPatch(saved,{...aiSettingsDraft(saved),enabled:true,consent:true,baseUrl:'https://new.example/v1'})).toThrow('API Key')
+})

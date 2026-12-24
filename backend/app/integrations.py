@@ -119,6 +119,8 @@ class IntegrationService:
                         self.vault.set(new_ref, secret)
                         session.info.setdefault('rollback_callbacks', []).append(lambda ref=new_ref: self.vault.delete(ref))
                         value['credential_ref'] = new_ref
+                    if old_ref and value['base_url'] != old['base_url'] and not new_ref:
+                        raise AppError('SERVICE_AUTH_REQUIRED', '服务地址已更改，请重新输入对应的 API Key', 422)
                     target_changed = value['base_url'] != old['base_url'] or value['model'] != old['model']
                 else:
                     target_changed = bool(changes.get('url'))
