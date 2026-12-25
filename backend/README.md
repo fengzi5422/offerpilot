@@ -1,126 +1,60 @@
-# OfferPilot backend
+# OfferPilot · 桌面端服务
 
-`app.main.create_app(data_dir, *, origin, bootstrap_code=None, clock=None, notifier=None,
-mail_adapter=None, credential_store=None, start_workers=True, autostart_callback=None,
-static_dir=None, shutdown_timeout=15)` builds the local API. The desktop launcher supplies the actual loopback
-origin, protected data directory, process lock and autostart callback. The factory serves
-the built frontend and resolves packaged migrations from `backend/migrations`.
+[桌面启动器](../scripts/launcher.py) 调用 [`create_app`](app/main.py) 启动 FastAPI，在本机提供 Vue 界面和 `/api/v1` 接口。服务使用 SQLite 管理求职申请、邮件、日程、准备清单和提醒。
 
-The factory exposes `app.state.sessions.issue_bootstrap()` for a fresh single-use,
-60-second bootstrap link. Session cookies are HttpOnly/SameSite Strict, expire after
-12 hours, and all private API reads require the session. Mutations require the exact
-origin and CSRF header. API errors never include exception strings or input values.
+## 从一封邮件到日程
 
-## API contracts
+1. 在「邮件提取 → 模型设置」选择 SenseNova 预设，或填写兼容 OpenAI Chat Completions 且支持 JSON 输出的模型地址、名称和个人 API Key。确认发送范围并启用配置。
+2. 粘贴招聘邮件，或导入 EML、TXT 文件。在预览中选择需要识别的正文，移除个人信息、考试口令和专属链接。
+3. [识别服务](app/mail_review.py) 调用配置的模型，[提取规则](app/review_core.py) 校验原文依据、时间和候选场次。用户对照原文核对公司、岗位、地点和时间，勾选参加的场次。
+4. 确认后，服务在同一事务内关联申请并创建任务。用户可以在[申请看板](app/application_board.py)跟进进度，在[日历](app/events.py)查看安排，或[导出 ICS](app/icalendar.py)。
 
-- Base path `/api/v1`; entities `{data,request_id}` and lists `{data,next_cursor,request_id}`.
-- Task `priority` is **1/2/3**; status is `pending/in_progress/done/cancelled`.
-  Date-only values never acquire an invented time. Explicit offset local timestamps
-  must agree with the selected IANA timezone. UTC timestamps use RFC3339 `Z`.
-- Task create accepts `title,kind,priority,temporal,notes?,application_id?`.
-  PATCH accepts `{expected_version,changes}`. Complete/cancel/reopen take `expected_version`.
-- Applications support persistent GET/POST/PATCH and manual task ownership. No automatic
-  company merge, stage progression, calendar, AI, or P1 reschedule workflow is enabled.
-- Email detail includes `candidates[]` with `candidate_id,title,kind,priority,temporal,
-  evidence,issues,state,task_id`. Review body is
-  `{expected_version,decisions:[{candidate_id,action:'accept'|'edit'|'ignore',changes?,application_id?}]}`.
-  `{candidate_id:'all',action:'ignore'}` explicitly ignores an entire message, preserving
-  existing tasks. Reschedule/cancellation candidates require editing the original task
-  and then ignoring the candidate; they cannot create a second active schedule.
-- Accounts accept `provider:'qq',address,authorization_code,initial_scan:'14'|'30'|'now'`.
-  Responses expose masked addresses. Credentials exist only in Windows Credential Manager;
-  replacement stages and tests a new reference before switching from the old reference.
-- Import/sync/export/backup APIs return `{job_id}`. Job detail is
-  `{id,kind,status,progress,result,error_code,created_at,updated_at}`. Artifact jobs use
-  `result.artifact_id`; EML import uses `result.message_id`.
-- Import/export/backup/restore validation/reparse/diagnostics return 202 with a queued job
-  before executing. Poll the job, then poll imported/reparsed mail until it leaves `new`.
-  Internal inputs are excluded from public job detail.
-- POST `/diagnostics/export` queues a ZIP with only `manifest.json`, `health.json`,
-  and up to 2000 allowlisted records in `logs.jsonl`; no business database is included.
-- Restore validation returns a job with `result.restore_id`. GET `/restores/{id}` provides
-  `confirmation_token` and manifest/counts. Apply returns HTTP 202 with
-  `{job_id,restored:true,session_reset:true,reauthorization_required:true}` after replacement.
-  The client must reopen via the desktop launcher; the old session is deliberately cleared.
-- EML limit is 10 MiB. Backup upload and total uncompressed data limit are 128 MiB.
-  Artifacts expire in 24 hours; restore and privacy confirmation expire in 10 minutes.
+例如，一封邮件提供两个可选笔试场次时，勾选其中一场即可。若同一岗位还有一场面试，可将两项日程关联到同一份求职申请。
 
-## Storage and worker behavior
+## 接口导航
 
-SQLAlchemy sessions are per-use-case, SQLite uses WAL/FULL/foreign_keys/busy_timeout,
-and Alembic owns schema revision. Version checks and task/reminder changes share one
-immediate transaction. API command results for task creation, import, and review commit
-in the same transaction as business changes. Per-task locks order cancellation against
-delivery. An exclusive maintenance barrier drains active notification and IMAP operations
-before restore or privacy deletion.
+以下路径均相对于 `/api/v1`，请求参数与响应结构见[路由实现](app/api.py)。
 
-Current revision is `0003_parse_cache`. Ingest persists `new` mail without running rules.
-The independent parse worker runs every 2 seconds, at most 20 messages per batch, computing
-outside transactions and applying results with a version check. Normalized full text is
-bounded to 256 KiB, deleted on success and expires after 7 days; retained excerpts are
-at most 4096 characters. Per-message failures remain visible and do not block other mail.
-Retry uses a valid full cache; after expiration explicitly reimport the original EML.
-Accepted actions and manual fields survive retries.
+| 模块 | 主要接口 | 用途 |
+|---|---|---|
+| 会话 | `POST /session/bootstrap`、`GET /session` | 用启动凭据建立并读取本机会话 |
+| 模型 | `GET /integrations/ai`、`PATCH /integrations/ai`、`POST /integrations/ai/test` | 读取、保存配置并检查连接 |
+| 邮件确认 | `POST /mail-review/extract`、`POST /mail-review/confirm` | 提取候选信息，提交用户确认后的事项 |
+| 收件箱 | `POST /emails/import`、`POST /sync/trigger`、`GET /reviews` | 导入 EML、同步邮箱、查看候选事项 |
+| 求职进度 | `GET /applications`、`GET /tasks`、`GET /tasks/{task_id}/preparations` | 查看岗位、任务和准备清单 |
+| 日历 | `GET /calendar`、`GET /calendar/export` | 按起止时间和时区查询，导出 ICS |
+| 提醒 | `GET /notifications`、`POST /reminders/{reminder_id}/snooze` | 查看通知和稍后提醒 |
+| 数据管理 | `POST /backups`、`POST /exports`、`GET /jobs/{job_id}` | 创建备份、导出数据、查看处理进度 |
 
-The maintenance worker runs every second and serializes persisted jobs. Safe queued or
-running jobs with inputs requeue after restart. EML/restore UUID inputs are deleted after
-completion. Periodic housekeeping removes expired caches, artifacts, confirmations and
-orphan staging files. Privacy deletion interrupts queued import/reparse jobs so deleted
-content cannot be resurrected. Reparse changes and success receipts commit atomically.
-Restore increments the database generation, rejects stale authenticated requests and
-clears sessions. Shutdown joins workers with a timeout and forbids late database writes.
+## 对接桌面客户端
 
-The reminder loop runs every 15 seconds. Definite non-delivery retries at 30 and 120
-seconds, at most three attempts. Uncertain results and interrupted sends are durable
-`delivery_unknown` and never automatically retried. Expired plans are collected into one
-recovery summary, including batches larger than 50 reminders. Windows delivery means
-handed to the channel, not read by the user. The in-app center retains each outcome.
+- **读取与分页**　单项响应包含 `data` 和 `request_id`，列表响应增加 `next_cursor`。通过游标分批读取邮件与任务。
+- **日程写入**　任务优先级为 1、2 或 3。仅含日期的任务保留日期精度，带时刻的任务按指定时区处理。更新任务时提交 `expected_version` 和 `changes`。确认邮件时可用 UUID 格式的 `Idempotency-Key` 标识同一次操作。
+- **邮箱同步**　[账号服务](app/accounts.py) 通过加密的 IMAP 连接只读访问收件箱，使用 UID 游标增量获取邮件。首次同步可选择最近 14 天、30 天或从当前时刻开始。
+- **收件箱复核**　调用 `POST /emails/{message_id}/review`，提交 `expected_version` 与 `decisions`。每条决定包含 `candidate_id` 和 `action`，可选择 `accept`、`edit` 或 `ignore`。改期通知可通过 `POST /emails/{message_id}/resolve-change` 关联原任务。
+- **异步作业**　收件箱 EML 导入支持最大 10 MiB 的文件。导入、导出和备份接口返回 `job_id`，完成后可通过 `result.message_id` 查看邮件，或用 `result.artifact_id` 获取导出文件。
 
-QQ uses TLS-verified IMAPS, read-only INBOX, UID cursors, BODYSTRUCTURE, and bounded
-BODY.PEEK text sections. It never STOREs, EXPUNGEs, or sends email. Network calls are
-outside SQL transactions. The first scan captures UIDNEXT; "now" skips previous UIDs.
-UIDVALIDITY rebuilds from the original scan boundary with content/occurrence deduplication.
-Mid-batch errors never advance over unsaved mail. Account sync is serialized and job state
-survives restart; authenticated accounts must be reauthorized after restoring a backup.
+## 会话与存储
 
-MIME imports are normalized into text, HTML is never rendered, scripts/active content are
-removed, remote resources are not loaded, and attachments are metadata only. Full dates
-with explicit timezone, clear actions, and company evidence can create tasks; uncertain
-dates, missing timezone/company, forwards, and schedule changes remain review candidates.
-Relative times expose Date/INTERNALDATE candidates without treating sync time as receipt.
+- **本机访问**　启动器为每次启动生成一次性凭据。会话使用 HttpOnly 和 SameSite Strict Cookie。写入接口校验请求来源和 CSRF 令牌，详见[会话模块](app/security.py)。
+- **模型与邮箱**　Windows 凭据管理器保存密钥。启用模型识别后，选定的正文会发送给所配置的模型服务。[邮箱模块](app/mail.py) 将邮件解析为文本，供规则提取与人工核对。
+- **任务与提醒**　任务更新使用版本号协调写入。[提醒服务](app/reminders.py) 根据任务时间、时区和静默时段安排通知，用户可在通知中心查看记录。
+- **备份与恢复**　[数据工具](app/data_tools.py) 使用 SQLite 快照生成备份。恢复时先调用 `POST /restores/validate`，再通过 `GET /restores/{id}` 核对清单并取得确认令牌。提交 `POST /restores/{id}/apply` 后，从桌面启动器重新进入应用并授权邮箱。
+- **数据库结构**　SQLAlchemy 管理数据访问，Alembic 按[迁移脚本](migrations/versions/)更新表结构。
 
-Snapshots use SQLite backup, not a copy of the active WAL file. Downloadable copies remove
-credential references, command/session tokens, active leases, and optionally source text;
-VACUUM removes deleted-page remnants. Restore verifies ZIP names/sizes/hashes, SQLite
-integrity/FKs, allowlisted schema, settings, and task temporal values before confirmation. Internal rollback
-snapshots are retained locally. CSV values that could be spreadsheet formulas are escaped.
-CSV includes `kind=application` rows when applications were selected; JSON preserves both
-collections and task ownership.
+## 本地开发
 
-## Validation and remaining real-environment gates
+准备 Python 3.12、uv 和 Node.js 22。在仓库根目录打开 Windows PowerShell，运行开发启动脚本。开发数据保存在 `.runtime/dev`。
 
-Run `.venv/Scripts/python.exe -m pytest backend/tests -q` and
-`.venv/Scripts/python.exe -m ruff check backend` from the repository root. All tests use
-temporary databases and synthetic mail; no test reads real credentials or sends real
-notifications. Injected notifier callables must themselves enforce bounded I/O. The
-Windows adapter uses the local OS API and treats an exception after dispatch as unknown.
+```powershell
+./scripts/dev_start.ps1
+```
 
-Real QQ compatibility/7-day monitoring, Windows notification identity/permission behavior,
-sleep and shutdown on a clean user account, installer upgrade/rollback, and nontechnical
-user acceptance remain real-environment gates; simulated tests do not satisfy them.
-Rules intentionally prefer review over broad natural-language guessing. Restore accepts
-current and known `0001_p0`/`0002_applications` schemas, comparing with trusted local
-frozen migrations before upgrading an isolated copy. Views, triggers, unknown structures
-and future revisions are rejected. Numeric column positions and generated constraint names
-are not semantic differences. Supplied jobs, tokens, artifacts and full caches are cleared
-before replacement.
-While running, the backup worker creates a sanitized snapshot every 24 hours and retains
-five automatic ZIPs; manual and pre-restore/pre-upgrade snapshots are retained separately.
-Reminder templates, quiet hours, timezone and privacy are editable. Schedule changes drain
-active deliveries and transactionally rebuild plans for unfinished tasks. Title-only edits
-preserve snoozed plans. Generic Windows notifications hide task names by default.
-Mail network failures persist 30/60/120/300-second backoff with 0–20% jitter across restart;
-authentication failures require reauthorization. Connection tests can recover an account
-without falsely recording a completed sync. Removed accounts can be reconnected safely.
-Schema upgrades first snapshot and migrate a trial copy, validate integrity/foreign keys,
-then upgrade live storage; failure restores the snapshot. Future versions are refused.
+在另一个终端使用项目虚拟环境运行后端检查。
+
+```powershell
+.venv/Scripts/python.exe -m pytest backend/tests -q
+.venv/Scripts/python.exe -m ruff check backend
+```
+
+[项目首页](../README.md) · [Windows 安装指南](../docs/windows-1.2.md) · [网页体验版](../docs/public-trial.md)

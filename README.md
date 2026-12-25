@@ -2,7 +2,7 @@
 
 把分散在招聘邮件里的笔试、面试和截止提醒整理成一份可核对的求职日程。适合同时跟进多家公司、需要在邮件原文和日历之间反复确认安排的求职者。
 
-[在线体验](http://123.57.92.56:8000/portfolio/offerpilot/) · [下载 Windows x64 安装包](https://github.com/fengzi5422/offerpilot/raw/refs/heads/downloads/windows-1.2.0/releases/1.2.0/OfferPilot-1.2.0-Windows-x64.exe) · [安装与校验](docs/windows-1.2.md)
+[在线体验](http://123.57.92.56:8000/portfolio/offerpilot/) · [下载 Windows x64 安装包](https://github.com/fengzi5422/offerpilot/raw/refs/heads/main/releases/1.2.0/OfferPilot-1.2.0-Windows-x64.exe) · [安装与校验](docs/windows-1.2.md)
 
 ## 从一封邮件开始
 
@@ -24,7 +24,7 @@
 
 ### 配置桌面端
 
-使用 Windows 10/11 x64，需安装 WebView2 Runtime 和 .NET Framework 4.6.2 或更高版本。安装包已包含 Python 和编译后的界面，尚未签名，运行前请核对 [SHA-256](https://github.com/fengzi5422/offerpilot/blob/downloads/windows-1.2.0/releases/1.2.0/SHA256SUMS)。
+使用 Windows 10/11 x64，需安装 WebView2 Runtime 和 .NET Framework 4.6.2 或更高版本。安装包已包含 Python 和编译后的界面。请按[安装指南](docs/windows-1.2.md)查看发布者与签名说明，核对 [SHA-256](releases/1.2.0/SHA256SUMS) 一致后运行安装程序。
 
 在「邮件提取 → 模型设置」填写服务地址、模型名和 API Key。服务需兼容 OpenAI Chat Completions 并支持 JSON 输出。确认发送范围后启用、保存并测试连接。密钥存入 Windows 凭据管理器。切换服务地址时需要重新输入密钥。
 
@@ -32,10 +32,10 @@
 
 | 环节 | 实现方式 |
 |---|---|
-| 读取邮件 | [邮件导入组件](frontend/trial/MailImport.vue) 在本地解析文件，展示即将提交的文字，附件不随正文上传。 |
+| 读取邮件 | [邮件导入组件](frontend/trial/MailImport.vue) 在本地解析文件，展示即将提交的文字，仅提交选定的正文。 |
 | 核对模型结果 | [共享提取逻辑](backend/app/review_core.py) 检查原文摘录、时刻和候选场次，用户可以修正或取消勾选。 |
-| 批量入历 | [桌面服务](backend/app/mail_review.py) 在同一事务内关联申请并创建任务。发现重复事项时整批回退，避免只保存一部分。 |
-| 运行与提醒 | [启动器](scripts/launcher.py) 通过 pywebview 打开 Vue 界面，FastAPI 仅监听本机回环地址。退出程序后暂停同步与提醒。 |
+| 批量入历 | [桌面服务](backend/app/mail_review.py) 先核对日程是否重复，再通过同一事务关联申请并批量创建任务。 |
+| 运行与提醒 | [启动器](scripts/launcher.py) 通过 pywebview 打开 Vue 界面，FastAPI 仅监听本机回环地址。程序驻留托盘时持续提供同步与提醒。 |
 
 ## 源码运行
 
